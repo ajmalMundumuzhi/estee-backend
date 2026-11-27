@@ -26,4 +26,18 @@ function update(id, data) {
   }).select("-password -passwordResetTokenHash -passwordResetExpires");
 }
 
-module.exports = { findAll, findById, findByEmail, create, update };
+function findByPasswordResetTokenHash(tokenHash) {
+  return User.findOne({
+    passwordResetTokenHash: tokenHash,
+    passwordResetExpires: { $gt: new Date() }
+  }).select("+passwordResetTokenHash +passwordResetExpires");
+}
+
+module.exports = {
+  findAll,
+  findById,
+  findByEmail,
+  findByPasswordResetTokenHash,
+  create,
+  update
+};

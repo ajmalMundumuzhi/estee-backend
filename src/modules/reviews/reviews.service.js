@@ -7,7 +7,9 @@ const ProductVariant = require("../../models/ProductVariant");
 
 const {
   uploadReviewImage,
-  deleteReviewImage
+  deleteReviewImage,
+  uploadReviewVideo,
+  deleteReviewVideo
 } = require("../../services/cloudinary.service");
 
 function makeError(message, statusCode) {
@@ -73,7 +75,12 @@ async function getReview(id, isAdmin = false) {
   return review;
 }
 
-async function createReview(data, customerId, files = []) {
+async function createReview(
+  data,
+  customerId,
+  files = [],
+  videoFile = null
+) {
   if (!mongoose.isValidObjectId(data.productId)) {
     throw makeError("Invalid product ID", 400);
   }
@@ -117,6 +124,7 @@ async function createReview(data, customerId, files = []) {
   }
 
   const uploadedImages = [];
+  let uploadedVideo = null;
 
   try {
     for (const file of files) {
@@ -128,6 +136,15 @@ async function createReview(data, customerId, files = []) {
       });
     }
 
+    if (videoFile) {
+      const uploaded = await uploadReviewVideo(videoFile.buffer);
+
+      uploadedVideo = {
+        url: uploaded.secure_url,
+        publicId: uploaded.public_id
+      };
+    }
+
     const review = await repository.create({
       productId: product._id,
       customerId: user._id,
@@ -136,16 +153,25 @@ async function createReview(data, customerId, files = []) {
       rating: data.rating,
       text: data.text,
       images: uploadedImages,
+      video: uploadedVideo,
       status: "Pending"
     });
 
     return review;
   } catch (error) {
-    await Promise.allSettled(
-      uploadedImages.map(image =>
+    const cleanupTasks = [
+      ...uploadedImages.map(image =>
         deleteReviewImage(image.publicId)
       )
-    );
+    ];
+
+    if (uploadedVideo) {
+      cleanupTasks.push(
+        deleteReviewVideo(uploadedVideo.publicId)
+      );
+    }
+
+    await Promise.allSettled(cleanupTasks);
 
     if (error.code === 11000) {
       throw makeError(
@@ -193,13 +219,23 @@ async function deleteReview(id) {
     await recalculateProductRating(review.productId);
   }
 
+  const cleanupTasks = [];
+
   if (review.images?.length) {
-    await Promise.allSettled(
-      review.images.map(image =>
+    cleanupTasks.push(
+      ...review.images.map(image =>
         deleteReviewImage(image.publicId)
       )
     );
   }
+
+  if (review.video?.publicId) {
+    cleanupTasks.push(
+      deleteReviewVideo(review.video.publicId)
+    );
+  }
+
+  await Promise.allSettled(cleanupTasks);
 }
 
 async function getCustomerReviews(customerId) {

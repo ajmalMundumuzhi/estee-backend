@@ -1,9 +1,12 @@
-﻿const service = require("./users.service");
+﻿
+const service = require("./users.service");
 const {
   registerSchema,
   loginSchema,
   updateProfileSchema,
-  updateUserStatusSchema
+  updateUserStatusSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema
 } = require("./users.validation");
 
 function handleError(res, error) {
@@ -38,6 +41,37 @@ async function login(req, res) {
   }
 }
 
+async function forgotPassword(req, res) {
+  try {
+    const data = forgotPasswordSchema.parse(req.body);
+    const result = await service.requestPasswordReset(data.email);
+
+    return res.json({
+      success: true,
+      message: result.message
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function resetPassword(req, res) {
+  try {
+    const data = resetPasswordSchema.parse(req.body);
+    const result = await service.resetPassword(
+      data.token,
+      data.password
+    );
+
+    return res.json({
+      success: true,
+      message: result.message
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
 async function list(req, res) {
   try {
     return res.json({ success: true, data: await service.listUsers() });
@@ -48,7 +82,10 @@ async function list(req, res) {
 
 async function getMe(req, res) {
   try {
-    return res.json({ success: true, data: await service.getUser(req.user.id) });
+    return res.json({
+      success: true,
+      data: await service.getUser(req.user.id)
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -57,6 +94,7 @@ async function getMe(req, res) {
 async function updateMe(req, res) {
   try {
     const data = updateProfileSchema.parse(req.body);
+
     return res.json({
       success: true,
       data: await service.updateProfile(req.user.id, data)
@@ -68,7 +106,10 @@ async function updateMe(req, res) {
 
 async function getById(req, res) {
   try {
-    return res.json({ success: true, data: await service.getUser(req.params.id) });
+    return res.json({
+      success: true,
+      data: await service.getUser(req.params.id)
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -77,6 +118,7 @@ async function getById(req, res) {
 async function updateStatus(req, res) {
   try {
     const data = updateUserStatusSchema.parse(req.body);
+
     return res.json({
       success: true,
       data: await service.updateStatus(req.params.id, data.isActive)
@@ -89,6 +131,8 @@ async function updateStatus(req, res) {
 module.exports = {
   register,
   login,
+  forgotPassword,
+  resetPassword,
   list,
   getMe,
   updateMe,

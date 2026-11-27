@@ -15,11 +15,11 @@ function uploadToCloudinary(buffer, options) {
   });
 }
 
-function deleteFromCloudinary(publicId) {
+function deleteFromCloudinary(publicId, resourceType = "image") {
   return new Promise((resolve, reject) => {
     cloudinary.uploader.destroy(
       publicId,
-      { resource_type: "image" },
+      { resource_type: resourceType },
       (error, result) => {
         if (error) return reject(error);
         resolve(result);
@@ -48,8 +48,19 @@ function uploadReviewImage(buffer) {
   });
 }
 
+function uploadReviewVideo(buffer) {
+  return uploadToCloudinary(buffer, {
+    folder: "adya/reviews",
+    resource_type: "video"
+  });
+}
+
 function deleteReviewImage(publicId) {
-  return deleteFromCloudinary(publicId);
+  return deleteFromCloudinary(publicId, "image");
+}
+
+function deleteReviewVideo(publicId) {
+  return deleteFromCloudinary(publicId, "video");
 }
 
 function uploadSiteImage(buffer, assetType) {
@@ -69,5 +80,7 @@ module.exports = {
   uploadImage,
   uploadReviewImage,
   deleteReviewImage,
+  uploadReviewVideo,
+  deleteReviewVideo,
   uploadSiteImage
 };

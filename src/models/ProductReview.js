@@ -1,4 +1,16 @@
-﻿const mongoose = require("mongoose");
+﻿
+const mongoose = require("mongoose");
+
+const reviewVideoSchema = new mongoose.Schema({
+  url: {
+    type: String,
+    required: true
+  },
+  publicId: {
+    type: String,
+    required: true
+  }
+}, { _id: false });
 
 const productReviewSchema = new mongoose.Schema({
   productId: {
@@ -45,6 +57,10 @@ const productReviewSchema = new mongoose.Schema({
       }
     }],
     default: []
+  },
+  video: {
+    type: reviewVideoSchema,
+    default: null
   },
   imageUrl: {
     type: String,

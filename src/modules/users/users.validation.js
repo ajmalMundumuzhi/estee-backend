@@ -15,6 +15,15 @@ const loginSchema = z.object({
   password: z.string().min(1).max(72)
 });
 
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email().transform(v => v.toLowerCase())
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(1),
+  password: z.string().min(8).max(72)
+});
+
 const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   email: z.string().trim().email().transform(v => v.toLowerCase()).optional(),
@@ -30,6 +39,8 @@ const updateUserStatusSchema = z.object({
 module.exports = {
   registerSchema,
   loginSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
   updateProfileSchema,
   updateUserStatusSchema
 };

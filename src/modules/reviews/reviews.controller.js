@@ -1,5 +1,4 @@
-﻿
-const service = require("./reviews.service");
+﻿const service = require("./reviews.service");
 
 const {
   createReviewSchema,
@@ -129,10 +128,14 @@ async function create(req, res) {
   try {
     const data = createReviewSchema.parse(req.body);
 
+    const images = req.files?.images || [];
+    const video = req.files?.video?.[0] || null;
+
     const review = await service.createReview(
       data,
       req.user.id,
-      req.files || []
+      images,
+      video
     );
 
     return res.status(201).json({
