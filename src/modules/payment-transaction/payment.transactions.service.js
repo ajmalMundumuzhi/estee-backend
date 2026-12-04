@@ -163,8 +163,8 @@ async function createCheckoutSession(orderId, customerId) {
             price_data: {
               currency: order.currency.toLowerCase(),
               product_data: {
-                name: `ADYA Order ${order.orderNumber || order._id}`,
-                description: "ADYA saree order"
+                name: `ESTEE Order ${order.orderNumber || order._id}`,
+                description: "ESTEE clothing order"
               },
               unit_amount: amount
             },
