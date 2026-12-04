@@ -31,8 +31,7 @@ const app = express();
 
 const allowedOrigins = [
   "http://localhost:5173",
-  "https://houseofadya.com",
-  "https://www.houseofadya.com"
+  "https://silky-lightseagreen-fox-90.hostingersite.com",
 ];
 
 app.use(
