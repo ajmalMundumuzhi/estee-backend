@@ -26,14 +26,14 @@ async function main() {
     .trim()
     .toLowerCase();
 
-  const password = await ask("Admin password (minimum 12 characters): ");
+  const password = await ask("Admin password (minimum 10 characters): ");
 
   if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
     throw new Error("Please enter a valid email address");
   }
 
-  if (password.length < 12) {
-    throw new Error("Password must be at least 12 characters");
+  if (password.length < 10) {
+    throw new Error("Password must be at least 10 characters");
   }
 
   const existing = await AdminUser.findOne({ email });
@@ -45,7 +45,7 @@ async function main() {
   const hashedPassword = await bcrypt.hash(password, 12);
 
   await AdminUser.create({
-    name: "ADYA Admin",
+    name: "Estee Admin",
     email,
     password: hashedPassword,
     role: "admin",
