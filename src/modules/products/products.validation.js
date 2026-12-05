@@ -1,5 +1,4 @@
-﻿
-const { z } = require("zod");
+﻿const { z } = require("zod");
 
 const sizeOptionSchema = z.object({
   size: z.string().trim().min(1, "Size is required"),
@@ -28,6 +27,7 @@ const createProductSchema = z.object({
   subcategoryIds: z.array(z.string()).optional().default([]),
   offerId: z.string().nullable().optional(),
   isActive: z.boolean().default(true),
+  isBestSeller: z.boolean().default(false),
   details: z.record(z.string(), z.unknown()).optional().default({}),
   variants: z.array(productVariantSchema).min(1)
 });

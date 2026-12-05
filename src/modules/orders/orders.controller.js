@@ -1,5 +1,4 @@
-﻿
-const service = require("./orders.service");
+﻿const service = require("./orders.service");
 const {
   createOrderSchema,
   updateOrderSchema

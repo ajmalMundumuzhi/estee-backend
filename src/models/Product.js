@@ -1,5 +1,4 @@
-﻿
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 
 const productSchema = new mongoose.Schema({
   name: {
@@ -34,6 +33,11 @@ const productSchema = new mongoose.Schema({
   isActive: {
     type: Boolean,
     default: true
+  },
+  isBestSeller: {
+    type: Boolean,
+    default: false,
+    index: true
   },
   details: {
     type: mongoose.Schema.Types.Mixed,
