@@ -1,4 +1,109 @@
-﻿
+﻿==================================================
+FILE: create-admin.js
+==================================================
+
+require("dotenv").config();
+
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
+const readline = require("readline");
+const AdminUser = require("./src/models/AdminUser");
+
+const rl = readline.createInterface({
+  input: process.stdin,
+  output: process.stdout
+});
+
+function ask(question) {
+  return new Promise(resolve => rl.question(question, resolve));
+}
+
+async function main() {
+  if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI is missing from .env");
+  }
+
+  await mongoose.connect(process.env.MONGO_URI);
+
+  const email = (await ask("Admin email: "))
+    .trim()
+    .toLowerCase();
+
+  const password = await ask("Admin password (minimum 10 characters): ");
+
+  if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+    throw new Error("Please enter a valid email address");
+  }
+
+  if (password.length < 10) {
+    throw new Error("Password must be at least 10 characters");
+  }
+
+  const existing = await AdminUser.findOne({ email });
+
+  if (existing) {
+    throw new Error("An admin with this email already exists");
+  }
+
+  const hashedPassword = await bcrypt.hash(password, 12);
+
+  await AdminUser.create({
+    name: "Estee Admin",
+    email,
+    password: hashedPassword,
+    role: "admin",
+    isActive: true
+  });
+
+  console.log(`Admin created successfully: ${email}`);
+}
+
+main()
+  .catch(error => {
+    console.error("Admin creation failed:", error.message);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    rl.close();
+    await mongoose.disconnect().catch(() => {});
+  });
+
+
+==================================================
+FILE: package.json
+==================================================
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.11.4",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.1",
+    "stripe": "^23.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
+
+
 ==================================================
 FILE: src\app.js
 ==================================================
@@ -103,32 +208,45 @@ module.exports = app;
 ==================================================
 FILE: src\server.js
 ==================================================
-
 require("dotenv").config();
 require("./models");
 
 const app = require("./app");
 const connectDB = require("./config/db");
 
+const {
+  startOrderExpiryCleanup
+} = require("./modules/orders/orders.expiry.service");
+
 const PORT = process.env.PORT || 5000;
 
 async function startServer() {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    throw new Error("JWT_SECRET must be at least 32 characters");
+  if (
+    !process.env.JWT_SECRET ||
+    process.env.JWT_SECRET.length < 32
+  ) {
+    throw new Error(
+      "JWT_SECRET must be at least 32 characters"
+    );
   }
 
   await connectDB();
 
+  startOrderExpiryCleanup();
+
   app.listen(PORT, () => {
-    console.log(`ADYA server running on port ${PORT}`);
+    console.log(`ESTEE server running on port ${PORT}`);
   });
 }
 
-startServer().catch((error) => {
-  console.error("Server startup failed:", error.message);
+startServer().catch(error => {
+  console.error(
+    "Server startup failed:",
+    error.message
+  );
+
   process.exit(1);
 });
-
 
 ==================================================
 FILE: src\config\cloudinary.js
@@ -503,10 +621,14 @@ module.exports = mongoose.model("AdminUser", adminUserSchema);
 ==================================================
 FILE: src\models\Banner.js
 ==================================================
-
 const mongoose = require("mongoose");
 
 const bannerSchema = new mongoose.Schema({
+  categoryId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Category",
+    default: null
+  },
   eyebrow: {
     type: String,
     trim: true,
@@ -565,10 +687,15 @@ const bannerSchema = new mongoose.Schema({
   timestamps: true
 });
 
-bannerSchema.index({ isActive: 1, displayOrder: 1 });
+bannerSchema.index({
+  categoryId: 1,
+  isActive: 1,
+  displayOrder: 1
+});
 
-module.exports = mongoose.model("Banner", bannerSchema);
-
+module.exports =
+  mongoose.models.Banner ||
+  mongoose.model("Banner", bannerSchema);
 
 ==================================================
 FILE: src\models\Cart.js
@@ -3140,23 +3267,27 @@ module.exports = { loginSchema };
 ==================================================
 FILE: src\modules\banner\banner.controller.js
 ==================================================
-
 const service = require("./banner.service");
+
 const {
   createBannerSchema,
   updateBannerSchema
 } = require("./banner.validation");
-const cloudinaryService = require("../../services/cloudinary.service");
+
+const cloudinaryService = require(
+  "../../services/cloudinary.service"
+);
 
 function handleError(res, error) {
-  const status = error.statusCode ||
-    (
-      error.name === "ValidationError" ||
-      error.name === "CastError" ||
-      error.name === "ZodError"
-        ? 400
-        : 500
-    );
+  const status = error.statusCode || (
+    [
+      "ValidationError",
+      "CastError",
+      "ZodError"
+    ].includes(error.name)
+      ? 400
+      : 500
+  );
 
   if (status === 500) {
     console.error("BANNERS API ERROR:", error);
@@ -3172,11 +3303,35 @@ function handleError(res, error) {
 
 async function list(req, res) {
   try {
-    const includeInactive =
-      req.query.includeInactive === "true" &&
-      req.admin?.role === "admin";
+    const banners = await service.listBanners();
 
-    const banners = await service.listBanners(includeInactive);
+    return res.json({
+      success: true,
+      data: banners
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listAdmin(req, res) {
+  try {
+    const banners = await service.listBanners(true);
+
+    return res.json({
+      success: true,
+      data: banners
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listCategory(req, res) {
+  try {
+    const banners = await service.listCategoryBanners(
+      req.params.category
+    );
 
     return res.json({
       success: true,
@@ -3218,7 +3373,11 @@ async function create(req, res) {
 async function update(req, res) {
   try {
     const data = updateBannerSchema.parse(req.body);
-    const banner = await service.updateBanner(req.params.id, data);
+
+    const banner = await service.updateBanner(
+      req.params.id,
+      data
+    );
 
     return res.json({
       success: true,
@@ -3232,7 +3391,9 @@ async function update(req, res) {
 
 async function deactivate(req, res) {
   try {
-    const banner = await service.deactivateBanner(req.params.id);
+    const banner = await service.deactivateBanner(
+      req.params.id
+    );
 
     return res.json({
       success: true,
@@ -3246,7 +3407,7 @@ async function deactivate(req, res) {
 
 async function uploadBannerImages(req, res) {
   try {
-    if (!req.files || req.files.length === 0) {
+    if (!req.files || !req.files.length) {
       return res.status(400).json({
         success: false,
         message: "Please select at least one image"
@@ -3254,7 +3415,7 @@ async function uploadBannerImages(req, res) {
     }
 
     const results = await Promise.all(
-      req.files.map((file) =>
+      req.files.map(file =>
         cloudinaryService.uploadImage(
           file.buffer,
           "adya/banners"
@@ -3265,7 +3426,7 @@ async function uploadBannerImages(req, res) {
     return res.json({
       success: true,
       message: "Banner images uploaded successfully",
-      images: results.map((result) => ({
+      images: results.map(result => ({
         imageUrl: result.secure_url,
         publicId: result.public_id
       }))
@@ -3277,13 +3438,14 @@ async function uploadBannerImages(req, res) {
 
 module.exports = {
   list,
+  listAdmin,
+  listCategory,
   getById,
   create,
   update,
   deactivate,
   uploadBannerImages
 };
-
 
 ==================================================
 FILE: src\modules\banner\banner.repository.js
@@ -3333,7 +3495,6 @@ module.exports = {
 ==================================================
 FILE: src\modules\banner\banner.routes.js
 ==================================================
-
 const express = require("express");
 const controller = require("./banner.controller");
 const { requireAdmin } = require("../../middleware/auth");
@@ -3343,10 +3504,16 @@ const router = express.Router();
 
 router.get("/", controller.list);
 
-router.get("/admin", requireAdmin, (req, res, next) => {
-  req.query.includeInactive = "true";
-  next();
-}, controller.list);
+router.get(
+  "/category/:category",
+  controller.listCategory
+);
+
+router.get(
+  "/admin",
+  requireAdmin,
+  controller.listAdmin
+);
 
 router.post(
   "/upload-image",
@@ -3355,38 +3522,126 @@ router.post(
   controller.uploadBannerImages
 );
 
-router.get("/:id", requireAdmin, controller.getById);
+router.get(
+  "/:id",
+  requireAdmin,
+  controller.getById
+);
 
-router.post("/", requireAdmin, controller.create);
+router.post(
+  "/",
+  requireAdmin,
+  controller.create
+);
 
-router.patch("/:id", requireAdmin, controller.update);
+router.patch(
+  "/:id",
+  requireAdmin,
+  controller.update
+);
 
-router.delete("/:id", requireAdmin, controller.deactivate);
+router.delete(
+  "/:id",
+  requireAdmin,
+  controller.deactivate
+);
 
 module.exports = router;
 
 ==================================================
 FILE: src\modules\banner\banner.service.js
 ==================================================
-
 const mongoose = require("mongoose");
+const Category = require("../../models/Category");
 const repository = require("./banner.repository");
 
-function createError(message, statusCode) {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  return error;
+function createError(message, statusCode = 400) {
+  return Object.assign(new Error(message), {
+    statusCode
+  });
 }
 
-async function listBanners(includeInactive = false) {
-  return repository.findAll(
-    includeInactive ? {} : { isActive: true }
-  );
+async function validateMainCategory(categoryId) {
+  if (categoryId === null || categoryId === undefined) {
+    return null;
+  }
+
+  if (!mongoose.isValidObjectId(categoryId)) {
+    throw createError("Invalid category ID");
+  }
+
+  const category = await Category.findOne({
+    _id: categoryId,
+    parentId: null,
+    isActive: true
+  }).lean();
+
+  if (!category) {
+    throw createError(
+      "Please select an active main category",
+      404
+    );
+  }
+
+  return category;
+}
+
+async function listBanners(
+  includeInactive = false,
+  categoryId = undefined
+) {
+  if (includeInactive) {
+    const filter = {};
+
+    if (categoryId !== undefined) {
+      filter.categoryId = categoryId;
+    }
+
+    return repository.findAll(filter);
+  }
+
+  if (categoryId) {
+    await validateMainCategory(categoryId);
+  }
+
+  return repository.findAll({
+    isActive: true,
+    categoryId: categoryId || null
+  });
+}
+
+async function listCategoryBanners(identifier) {
+  const filter = {
+    parentId: null,
+    isActive: true
+  };
+
+  if (mongoose.isValidObjectId(identifier)) {
+    filter._id = identifier;
+  } else {
+    filter.slug = identifier;
+  }
+
+  const category = await Category.findOne(
+    filter
+  ).lean();
+
+  if (!category) {
+    throw createError(
+      "Main category not found",
+      404
+    );
+  }
+
+  return repository.findAll({
+    categoryId: category._id,
+    isActive: true
+  });
 }
 
 async function getBanner(id) {
   if (!mongoose.isValidObjectId(id)) {
-    throw createError("Invalid banner ID", 400);
+    throw createError("Invalid banner ID");
   }
 
   const banner = await repository.findById(id);
@@ -3399,11 +3654,17 @@ async function getBanner(id) {
 }
 
 async function createBanner(data) {
+  await validateMainCategory(data.categoryId);
+
   return repository.create(data);
 }
 
 async function updateBanner(id, data) {
   await getBanner(id);
+
+  if (data.categoryId !== undefined) {
+    await validateMainCategory(data.categoryId);
+  }
 
   const banner = await repository.update(id, data);
 
@@ -3428,20 +3689,26 @@ async function deactivateBanner(id) {
 
 module.exports = {
   listBanners,
+  listCategoryBanners,
   getBanner,
   createBanner,
   updateBanner,
   deactivateBanner
 };
 
-
 ==================================================
 FILE: src\modules\banner\banner.validation.js
 ==================================================
-
 const { z } = require("zod");
 
+const categoryIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-fA-F0-9]{24}$/, "Invalid category ID")
+  .nullable();
+
 const bannerSchema = z.object({
+  categoryId: categoryIdSchema.optional().default(null),
   eyebrow: z.string().trim().max(100).optional().default(""),
   title: z.string().trim().min(1, "Banner title is required").max(150),
   description: z.string().trim().max(500).optional().default(""),
@@ -3457,13 +3724,28 @@ const bannerSchema = z.object({
 
 const createBannerSchema = bannerSchema;
 
-const updateBannerSchema = bannerSchema.partial();
+const updateBannerSchema = z.object({
+  categoryId: categoryIdSchema.optional(),
+  eyebrow: z.string().trim().max(100).optional(),
+  title: z.string().trim().min(1).max(150).optional(),
+  description: z.string().trim().max(500).optional(),
+  imageUrl: z.string().trim().min(1).optional(),
+  mobileImageUrl: z.string().trim().optional(),
+  altText: z.string().trim().max(200).optional(),
+  ctaText: z.string().trim().max(60).optional(),
+  ctaLink: z.string().trim().max(500).optional(),
+  imagePosition: z.string().trim().max(100).optional(),
+  displayOrder: z.coerce.number().int().min(0).optional(),
+  isActive: z.boolean().optional()
+}).refine(
+  data => Object.keys(data).length > 0,
+  "Provide at least one field to update"
+);
 
 module.exports = {
   createBannerSchema,
   updateBannerSchema
 };
-
 
 ==================================================
 FILE: src\modules\cart\cart.controller.js
@@ -8863,6 +9145,165 @@ module.exports = {
 
 
 ==================================================
+FILE: src\modules\orders\orders.expiry.service.js
+==================================================
+const mongoose = require("mongoose");
+
+const Order = require("../../models/Order");
+const ProductVariant = require("../../models/ProductVariant");
+const PaymentTransaction = require("../../models/PaymentTransaction");
+
+const {
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
+
+async function releaseExpiredOrder(orderId) {
+  const session = await mongoose.startSession();
+
+  let released = false;
+
+  try {
+    await session.withTransaction(async () => {
+      released = false;
+
+      const order = await Order.findOne({
+        _id: orderId,
+        status: "pending",
+        paymentStatus: "pending",
+        stockReserved: true,
+        stockReservationExpiresAt: {
+          $ne: null,
+          $lte: new Date()
+        }
+      }).session(session);
+
+      if (!order) return;
+
+      const payment = await PaymentTransaction.exists({
+        orderId: order._id,
+        transactionType: "payment"
+      }).session(session);
+
+      if (payment || order.paymentTransactionId) {
+        return;
+      }
+
+      for (const item of order.items) {
+        const result = await ProductVariant.updateOne(
+          {
+            _id: item.variantId,
+            productId: item.productId,
+            "sizes._id": item.sizeOptionId
+          },
+          {
+            $inc: {
+              "sizes.$.stock": item.quantity
+            }
+          },
+          { session }
+        );
+
+        if (result.matchedCount !== 1) {
+          throw new Error(
+            `Unable to restore stock for ${item.productName}`
+          );
+        }
+      }
+
+      await releaseCouponReservation(
+        order._id,
+        "Order reservation expired",
+        session
+      );
+
+      order.status = "cancelled";
+      order.paymentStatus = "failed";
+      order.stockReserved = false;
+      order.stockReservationExpiresAt = null;
+
+      await order.save({ session });
+
+      released = true;
+    });
+
+    return released;
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function cleanupExpiredOrders(limit = 100) {
+  const orders = await Order.find({
+    status: "pending",
+    paymentStatus: "pending",
+    stockReserved: true,
+    paymentTransactionId: null,
+    stockReservationExpiresAt: {
+      $ne: null,
+      $lte: new Date()
+    }
+  })
+    .select("_id")
+    .sort({ stockReservationExpiresAt: 1 })
+    .limit(limit)
+    .lean();
+
+  let released = 0;
+
+  for (const order of orders) {
+    try {
+      if (await releaseExpiredOrder(order._id)) {
+        released++;
+      }
+    } catch (error) {
+      console.error(
+        "Expired order cleanup failed:",
+        order._id,
+        error.message
+      );
+    }
+  }
+
+  return {
+    checked: orders.length,
+    released
+  };
+}
+
+function startOrderExpiryCleanup(intervalMs = 60000) {
+  let running = false;
+
+  async function run() {
+    if (running) return;
+
+    running = true;
+
+    try {
+      await cleanupExpiredOrders();
+    } catch (error) {
+      console.error(
+        "Order cleanup error:",
+        error.message
+      );
+    } finally {
+      running = false;
+    }
+  }
+
+  const timer = setInterval(run, intervalMs);
+
+  timer.unref();
+
+  return timer;
+}
+
+module.exports = {
+  releaseExpiredOrder,
+  cleanupExpiredOrders,
+  startOrderExpiryCleanup
+};
+
+==================================================
 FILE: src\modules\orders\orders.repository.js
 ==================================================
 
@@ -8933,17 +9374,12 @@ module.exports = router;
 FILE: src\modules\orders\orders.service.js
 ==================================================
 const mongoose = require("mongoose");
+const crypto = require("crypto");
 
 const Order = require("../../models/Order");
-const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
 const Address = require("../../models/Address");
 const User = require("../../models/User");
-const ShippingRate = require("../../models/ShippingRate");
-
-const {
-  getCurrencyRates
-} = require("../currency/currency.service");
 
 const {
   BASE_CURRENCY,
@@ -8954,34 +9390,31 @@ const {
   sumMoney
 } = require("../../utils/money");
 
+const {
+  buildCartPricing
+} = require("../coupons/coupons.cart.service");
+
+const {
+  reserveCouponForOrder,
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
+
+const {
+  toStripeMinorUnits
+} = require("../../utils/stripe-money");
+
 function createError(message, statusCode = 400) {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  return error;
-}
-
-function createOrderNumber() {
-  return `ADY-${Date.now()}-${Math.floor(
-    1000 + Math.random() * 9000
-  )}`;
-}
-
-function normalize(value) {
-  return String(value || "").trim().toLowerCase();
-}
-
-function findMatchingSlab(slabs, totalWeightGrams) {
-  return slabs.find(slab => {
-    const min = Number(slab.minWeightGrams);
-    const max = Number(slab.maxWeightGrams);
-
-    return totalWeightGrams > min &&
-      totalWeightGrams <= max;
+  return Object.assign(new Error(message), {
+    statusCode
   });
 }
 
+function createOrderNumber() {
+  return `ADY-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+}
+
 async function reserveVariantStock(item, session) {
-  const variant = await ProductVariant.findOneAndUpdate(
+  const result = await ProductVariant.updateOne(
     {
       _id: item.variantId,
       productId: item.productId,
@@ -8990,7 +9423,9 @@ async function reserveVariantStock(item, session) {
         $elemMatch: {
           _id: item.sizeOptionId,
           isActive: true,
-          stock: { $gte: item.quantity }
+          stock: {
+            $gte: item.quantity
+          }
         }
       }
     },
@@ -8999,21 +9434,15 @@ async function reserveVariantStock(item, session) {
         "sizes.$.stock": -item.quantity
       }
     },
-    {
-      returnDocument: "after",
-      runValidators: true,
-      session
-    }
+    { session }
   );
 
-  if (!variant) {
+  if (result.modifiedCount !== 1) {
     throw createError(
-      "A selected product size is unavailable or has insufficient stock",
+      "A selected product has insufficient stock",
       409
     );
   }
-
-  return variant;
 }
 
 async function releaseOrderStock(order, session) {
@@ -9034,7 +9463,7 @@ async function releaseOrderStock(order, session) {
       { session }
     );
 
-    if (result.matchedCount === 0) {
+    if (result.matchedCount !== 1) {
       throw createError(
         `Unable to restore stock for ${item.productName}`,
         409
@@ -9044,133 +9473,6 @@ async function releaseOrderStock(order, session) {
 
   order.stockReserved = false;
   order.stockReservationExpiresAt = null;
-}
-
-async function getCountryConfig(country, session) {
-  const escapedCountry = String(country).replace(
-    /[.*+?^${}()|[\]\\]/g,
-    "\\$&"
-  );
-
-  const countryConfig = await ShippingRate.findOne({
-    $or: [
-      {
-        country: new RegExp(
-          `^${escapedCountry}$`,
-          "i"
-        )
-      },
-      {
-        countryCode: String(country).toUpperCase()
-      }
-    ],
-    isActive: true
-  }).session(session);
-
-  if (!countryConfig) {
-    throw createError(
-      "Shipping is not available for this country",
-      404
-    );
-  }
-
-  return countryConfig;
-}
-
-async function calculateShipping(
-  countryConfig,
-  city,
-  totalWeightGrams
-) {
-  const cityConfig = countryConfig.cityOverrides.find(
-    entry =>
-      entry.isActive &&
-      normalize(entry.city) === normalize(city)
-  );
-
-  const slabs = cityConfig
-    ? cityConfig.weightSlabs
-    : countryConfig.weightSlabs;
-
-  const slab = findMatchingSlab(
-    slabs,
-    totalWeightGrams
-  );
-
-  if (!slab) {
-    throw createError(
-      `Shipping is not configured for a total weight of ${totalWeightGrams}g`,
-      422
-    );
-  }
-
-  const rate = Number(slab.rate);
-
-  if (!Number.isFinite(rate) || rate < 0) {
-    throw createError("Invalid shipping rate", 422);
-  }
-
-  return {
-    rate,
-    totalWeightGrams,
-    shippingSlab: {
-      label: slab.label,
-      minWeightGrams: slab.minWeightGrams,
-      maxWeightGrams: slab.maxWeightGrams,
-      rate: slab.rate,
-      rateType: cityConfig ? "city" : "country",
-      city: cityConfig?.city || null
-    }
-  };
-}
-
-function mergeOrderItems(items) {
-  const mergedItems = new Map();
-
-  for (const item of items) {
-    const key =
-      `${item.productId}:${item.variantId}:${item.sizeOptionId}`;
-
-    const quantity = Number(item.quantity);
-
-    if (
-      !Number.isSafeInteger(quantity) ||
-      quantity < 1
-    ) {
-      throw createError("Invalid product quantity");
-    }
-
-    const existing = mergedItems.get(key);
-
-    if (existing) {
-      existing.quantity += quantity;
-    } else {
-      mergedItems.set(key, {
-        ...item,
-        quantity
-      });
-    }
-  }
-
-  const requestedItems = [...mergedItems.values()];
-
-  if (!requestedItems.length) {
-    throw createError(
-      "An order must contain at least one item"
-    );
-  }
-
-  if (
-    requestedItems.some(
-      item => item.quantity > 100
-    )
-  ) {
-    throw createError(
-      "Maximum quantity per product size is 100"
-    );
-  }
-
-  return requestedItems;
 }
 
 function calculateOrderTotals(
@@ -9195,11 +9497,6 @@ function calculateOrderTotals(
     BASE_CURRENCY
   );
 
-  const totalAmountAUD = sumMoney(
-    [subtotalAUD, shippingChargeAUD],
-    BASE_CURRENCY
-  );
-
   const subtotal = sumMoney(
     orderItems.map(item => item.subtotal),
     currency
@@ -9211,39 +9508,127 @@ function calculateOrderTotals(
     currency
   );
 
-  const totalAmount = sumMoney(
-    [subtotal, shippingCharge],
-    currency
-  );
-
   return {
     subtotalAUD,
     shippingChargeAUD,
-    totalAmountAUD,
+    totalAmountAUD: sumMoney(
+      [subtotalAUD, shippingChargeAUD],
+      BASE_CURRENCY
+    ),
     subtotal,
     shippingCharge,
-    totalAmount
+    totalAmount: sumMoney(
+      [subtotal, shippingCharge],
+      currency
+    )
+  };
+}
+
+function buildDiscountFields(pricing, reservation) {
+  const discount = reservation?.calculation;
+
+  return {
+    coupon: reservation?.couponSnapshot || null,
+
+    couponRedemptionId:
+      reservation?.redemption?._id || null,
+
+    subtotalAUD: pricing.subtotalAUD,
+    subtotal: pricing.subtotal,
+
+    shippingChargeAUD: pricing.shippingChargeAUD,
+    shippingCharge: pricing.shippingCharge,
+
+    originalTotalAmountAUD: pricing.totalAmountAUD,
+    originalTotalAmount: pricing.totalAmount,
+
+    discountAmountAUD:
+      discount?.discountAmountAUD ?? 0,
+
+    discountAmount:
+      discount?.discountAmount ?? 0,
+
+    shippingDiscountAUD:
+      discount?.shippingDiscountAUD ?? 0,
+
+    shippingDiscount:
+      discount?.shippingDiscount ?? 0,
+
+    totalDiscountAUD:
+      discount?.totalDiscountAUD ?? 0,
+
+    totalDiscount:
+      discount?.totalDiscount ?? 0,
+
+    discountedSubtotalAUD:
+      discount?.discountedSubtotalAUD ??
+      pricing.subtotalAUD,
+
+    discountedSubtotal:
+      discount?.discountedSubtotal ??
+      pricing.subtotal,
+
+    finalShippingChargeAUD:
+      discount?.finalShippingChargeAUD ??
+      pricing.shippingChargeAUD,
+
+    finalShippingCharge:
+      discount?.finalShippingCharge ??
+      pricing.shippingCharge,
+
+    totalAmountAUD:
+      discount?.totalAmountAUD ??
+      pricing.totalAmountAUD,
+
+    totalAmount:
+      discount?.totalAmount ??
+      pricing.totalAmount
   };
 }
 
 async function createOrder(data) {
+  if (!data.customerId) {
+    throw createError(
+      "Customer authentication is required",
+      401
+    );
+  }
+
   const session = await mongoose.startSession();
+
   let createdOrder;
 
   try {
     await session.withTransaction(async () => {
       const customerId = data.customerId;
 
-      if (!customerId) {
-        throw createError(
-          "Customer authentication is required",
-          401
-        );
-      }
-
       const currency = normalizeCurrency(
         data.currency
       );
+
+      const user = await User.findOneAndUpdate(
+        {
+          _id: customerId,
+          isActive: true
+        },
+        {
+          $currentDate: {
+            updatedAt: true
+          }
+        },
+        {
+          session,
+          returnDocument: "after",
+          timestamps: false
+        }
+      );
+
+      if (!user || !user.email) {
+        throw createError(
+          "Customer account is unavailable",
+          404
+        );
+      }
 
       const address = await Address.findOne({
         _id: data.addressId,
@@ -9257,247 +9642,115 @@ async function createOrder(data) {
         );
       }
 
-      const countryConfig = await getCountryConfig(
-        address.country,
-        session
-      );
-
-      if (
-        currency !== normalizeCurrency(
-          countryConfig.currency
-        )
-      ) {
-        throw createError(
-          "Selected currency does not match the delivery country"
-        );
-      }
-
-      const user = await User.findById(
-        customerId
-      ).session(session);
-
-      if (!user) {
-        throw createError(
-          "Customer account was not found",
-          404
-        );
-      }
-
-      const customerEmail =
-        user.email || user.customerEmail;
-
-      if (!customerEmail) {
-        throw createError(
-          "Your account does not have an email address"
-        );
-      }
-
-      const currencyData = await getCurrencyRates(
-        currency
-      );
-
-      if (
-        currencyData.baseCurrency !== BASE_CURRENCY
-      ) {
-        throw createError(
-          "Invalid base currency configuration",
-          503
-        );
-      }
-
-      const exchangeRate = Number(
-        currencyData.exchangeRate ??
-        currencyData.rates?.[currency]
-      );
-
-      if (
-        !Number.isFinite(exchangeRate) ||
-        exchangeRate <= 0
-      ) {
-        throw createError(
-          "Unable to obtain a valid exchange rate",
-          503
-        );
-      }
-
-      const exchangeRateDate =
-        currencyData.rateDate;
-
-      const exchangeRateFetchedAt =
-        new Date(currencyData.fetchedAt);
-
-      if (
-        !exchangeRateDate ||
-        Number.isNaN(
-          exchangeRateFetchedAt.getTime()
-        )
-      ) {
-        throw createError(
-          "Invalid exchange rate information",
-          503
-        );
-      }
-
-      const requestedItems = mergeOrderItems(
-        data.items
-      );
-
-      const orderItems = [];
-      let totalWeightGrams = 0;
-
-      for (const item of requestedItems) {
-        const product = await Product.findOne({
-          _id: item.productId,
-          isActive: true
-        }).session(session);
-
-        if (!product) {
-          throw createError(
-            "A selected product is no longer available",
-            404
-          );
-        }
-
-        const variant = await reserveVariantStock(
-          item,
-          session
-        );
-
-        const sizeOption = variant.sizes.id(
-          item.sizeOptionId
-        );
-
-        if (
-          !sizeOption ||
-          !sizeOption.isActive
-        ) {
-          throw createError(
-            "A selected size is no longer available",
-            404
-          );
-        }
-
-        const originalPrice = Number(
-          sizeOption.price
-        );
-
-        const weightGrams = Number(
-          sizeOption.weightGrams
-        );
-
-        if (
-          !Number.isFinite(originalPrice) ||
-          originalPrice < 0
-        ) {
-          throw createError(
-            "Invalid product price"
-          );
-        }
-
-        if (
-          !Number.isFinite(weightGrams) ||
-          weightGrams <= 0
-        ) {
-          throw createError(
-            `A valid weight is missing for ${product.name}`
-          );
-        }
-
-        const unitPriceAUD = roundMoney(
-          originalPrice,
-          BASE_CURRENCY
-        );
-
-        const itemWeightGrams =
-          weightGrams * item.quantity;
-
-        totalWeightGrams += itemWeightGrams;
-
-        const unitPrice = convertMoney(
-          unitPriceAUD,
-          exchangeRate,
-          currency
-        );
-
-        const itemSubtotal =
-          calculateItemSubtotal(
-            unitPrice,
-            item.quantity,
-            currency
-          );
-
-        orderItems.push({
-          productId: product._id,
-          variantId: variant._id,
-          sizeOptionId: sizeOption._id,
-          productName: product.name,
-          image: variant.images?.[0] || "",
-          variantColor: variant.color,
-          selectedSize: sizeOption.size,
-          sku: sizeOption.sku || "",
-          quantity: item.quantity,
-          weightGrams,
-          totalWeightGrams: itemWeightGrams,
-          unitPriceAUD,
-          unitPrice,
-          subtotal: itemSubtotal
-        });
-      }
-
-      totalWeightGrams = Math.ceil(
-        totalWeightGrams
-      );
-
-      const shipping = await calculateShipping(
-        countryConfig,
-        address.city,
-        totalWeightGrams
-      );
-
-      const totals = calculateOrderTotals(
-        orderItems,
-        shipping.rate,
-        exchangeRate,
-        currency
-      );
-
-      const shippingAddress = {
-        fullName: address.fullName,
-        phone: address.phone,
-        addressLine1: address.addressLine1,
-        addressLine2: address.addressLine2 || "",
+      const pricing = await buildCartPricing({
+        items: data.items,
+        country: address.country,
         city: address.city,
-        state: address.state,
-        postalCode: address.postalCode,
-        country: countryConfig.country
-      };
+        currency,
+        session
+      });
+
+      const orderId = new mongoose.Types.ObjectId();
+
+      const reservationExpiresAt = new Date(
+        Date.now() + 30 * 60 * 1000
+      );
+
+      let reservation = null;
+
+      if (data.couponCode) {
+        reservation = await reserveCouponForOrder({
+          code: data.couponCode,
+          customerId,
+          orderId,
+          items: pricing.items,
+          shippingChargeAUD: pricing.shippingChargeAUD,
+          shippingCharge: pricing.shippingCharge,
+          currency,
+          exchangeRate: pricing.exchangeRate,
+          reservationExpiresAt,
+          session
+        });
+
+        if (reservation.coupon.firstOrderOnly) {
+          const existingOrder = await Order.exists({
+            customerId,
+            status: {
+              $ne: "cancelled"
+            },
+            paymentStatus: "pending",
+            "coupon.couponId": {
+              $ne: null
+            }
+          }).session(session);
+
+          if (existingOrder) {
+            throw createError(
+              "Complete or cancel your existing coupon order first",
+              409
+            );
+          }
+        }
+      }
+
+      const totals = buildDiscountFields(
+        pricing,
+        reservation
+      );
+
+      if (totals.totalAmount <= 0) {
+        throw createError(
+          "Zero-value checkout is not currently supported"
+        );
+      }
+
+      toStripeMinorUnits(
+        totals.totalAmount,
+        currency
+      );
+
+      for (const item of pricing.items) {
+        await reserveVariantStock(item, session);
+      }
 
       const order = new Order({
+        _id: orderId,
         orderNumber: createOrderNumber(),
-        items: orderItems,
         customerId,
         customerName: address.fullName,
-        customerEmail,
+        customerEmail: user.email,
         phone: address.phone,
         addressId: address._id,
-        shippingAddress,
-        country: countryConfig.country,
+
+        shippingAddress: {
+          fullName: address.fullName,
+          phone: address.phone,
+          addressLine1: address.addressLine1,
+          addressLine2: address.addressLine2 || "",
+          city: address.city,
+          state: address.state,
+          postalCode: address.postalCode,
+          country: pricing.country
+        },
+
+        items: pricing.items,
+        country: pricing.country,
         city: address.city,
-        totalWeightGrams,
-        shippingSlab: shipping.shippingSlab,
+        totalWeightGrams: pricing.totalWeightGrams,
+        shippingSlab: pricing.shippingSlab,
         baseCurrency: BASE_CURRENCY,
-        ...totals,
-        exchangeRate,
-        exchangeRateDate,
-        exchangeRateFetchedAt,
         currency,
+        exchangeRate: pricing.exchangeRate,
+        exchangeRateDate: pricing.exchangeRateDate,
+        exchangeRateFetchedAt: pricing.exchangeRateFetchedAt,
+
+        ...totals,
+
         paymentMethod: "stripe",
         paymentStatus: "pending",
         status: "pending",
         stockReserved: true,
-        stockReservationExpiresAt: new Date(
-          Date.now() + 30 * 60 * 1000
-        )
+        stockReservationExpiresAt: reservationExpiresAt
       });
 
       await order.save({ session });
@@ -9513,28 +9766,64 @@ async function createOrder(data) {
 
 async function updateOrder(id, data) {
   const session = await mongoose.startSession();
+
   let updatedOrder;
 
   try {
     await session.withTransaction(async () => {
-      const order = await Order.findById(
-        id
-      ).session(session);
+      const order = await Order.findById(id)
+        .session(session);
 
       if (!order) {
-        throw createError(
-          "Order not found",
-          404
-        );
+        throw createError("Order not found", 404);
       }
 
       if (
-        ["delivered", "cancelled"].includes(
-          order.status
-        )
+        ["delivered", "cancelled"].includes(order.status)
       ) {
         throw createError(
           "This order can no longer be updated",
+          409
+        );
+      }
+
+      if (data.status === "cancelled") {
+        if (
+          ["paid", "refunded", "partially_refunded"]
+            .includes(order.paymentStatus)
+        ) {
+          throw createError(
+            "Paid orders require separate refund handling",
+            409
+          );
+        }
+
+        if (order.paymentTransactionId) {
+          throw createError(
+            "Cancel the associated Stripe checkout before cancelling this order",
+            409
+          );
+        }
+
+        await releaseCouponReservation(
+          order._id,
+          "Order cancelled by admin",
+          session
+        );
+
+        await releaseOrderStock(order, session);
+
+        order.paymentStatus = "failed";
+      }
+
+      if (
+        ["confirmed", "processing", "shipped", "delivered"]
+          .includes(data.status) &&
+        order.paymentMethod === "stripe" &&
+        order.paymentStatus !== "paid"
+      ) {
+        throw createError(
+          "Payment must be completed before processing the order",
           409
         );
       }
@@ -9549,71 +9838,20 @@ async function updateOrder(id, data) {
         );
       }
 
-      const updateFields = {};
-
-      if (data.status === "cancelled") {
-        if (order.paymentStatus === "paid") {
-          throw createError(
-            "A paid order must be refunded before cancellation",
-            409
-          );
+      for (const field of [
+        "status",
+        "trackingProvider",
+        "trackingNumber",
+        "trackingUrl"
+      ]) {
+        if (data[field] !== undefined) {
+          order[field] = data[field];
         }
-
-        await releaseOrderStock(
-          order,
-          session
-        );
-
-        updateFields.paymentStatus = "failed";
-        updateFields.stockReserved = false;
-        updateFields.stockReservationExpiresAt =
-          null;
       }
 
-      if (data.status !== undefined) {
-        updateFields.status = data.status;
-      }
+      await order.save({ session });
 
-      if (
-        data.trackingProvider !== undefined
-      ) {
-        updateFields.trackingProvider =
-          data.trackingProvider;
-      }
-
-      if (
-        data.trackingNumber !== undefined
-      ) {
-        updateFields.trackingNumber =
-          data.trackingNumber;
-      }
-
-      if (
-        data.trackingUrl !== undefined
-      ) {
-        updateFields.trackingUrl =
-          data.trackingUrl;
-      }
-
-      const result = await Order.updateOne(
-        { _id: id },
-        { $set: updateFields },
-        {
-          session,
-          runValidators: true
-        }
-      );
-
-      if (result.matchedCount === 0) {
-        throw createError(
-          "Order not found",
-          404
-        );
-      }
-
-      updatedOrder = await Order.findById(
-        id
-      ).session(session);
+      updatedOrder = order;
     });
 
     return updatedOrder;
@@ -9632,10 +9870,7 @@ async function getOrder(id) {
   const order = await Order.findById(id);
 
   if (!order) {
-    throw createError(
-      "Order not found",
-      404
-    );
+    throw createError("Order not found", 404);
   }
 
   return order;
@@ -9656,10 +9891,7 @@ async function getCustomerOrder(id, customerId) {
   });
 
   if (!order) {
-    throw createError(
-      "Order not found",
-      404
-    );
+    throw createError("Order not found", 404);
   }
 
   return order;
@@ -11122,6 +11354,7 @@ module.exports = {
 FILE: src\modules\payment-transaction\stripe.webhook.controller.js
 ==================================================
 const mongoose = require("mongoose");
+
 const Order = require("../../models/Order");
 const PaymentTransaction = require("../../models/PaymentTransaction");
 const ProductVariant = require("../../models/ProductVariant");
@@ -11135,31 +11368,40 @@ const {
   validateStripePayment
 } = require("../../utils/stripe-money");
 
+const {
+  confirmCouponRedemption,
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
+
+function validateMetadata(stripeSession, transaction) {
+  if (
+    stripeSession.metadata?.transactionId !==
+      transaction._id.toString() ||
+    stripeSession.metadata?.orderId !==
+      transaction.orderId.toString()
+  ) {
+    throw new Error(
+      "Stripe session metadata does not match transaction"
+    );
+  }
+}
+
 async function markPaymentSucceeded(stripeSession) {
-  const mongoSession = await mongoose.startSession();
+  const session = await mongoose.startSession();
 
   try {
-    await mongoSession.withTransaction(async () => {
+    await session.withTransaction(async () => {
       const transaction = await PaymentTransaction.findOne({
         stripeCheckoutSessionId: stripeSession.id,
         paymentMethod: "stripe",
         transactionType: "payment"
-      }).session(mongoSession);
+      }).session(session);
 
       if (!transaction) {
         throw new Error("Payment transaction not found");
       }
 
-      if (
-        stripeSession.metadata?.transactionId !==
-          transaction._id.toString() ||
-        stripeSession.metadata?.orderId !==
-          transaction.orderId.toString()
-      ) {
-        throw new Error(
-          "Stripe session metadata does not match transaction"
-        );
-      }
+      validateMetadata(stripeSession, transaction);
 
       if (stripeSession.payment_status !== "paid") {
         throw new Error("Stripe payment is not completed");
@@ -11174,7 +11416,7 @@ async function markPaymentSucceeded(stripeSession) {
 
       const order = await Order.findById(
         transaction.orderId
-      ).session(mongoSession);
+      ).session(session);
 
       if (!order) {
         throw new Error("Order not found");
@@ -11201,9 +11443,7 @@ async function markPaymentSucceeded(stripeSession) {
       }
 
       if (order.paymentStatus === "paid") {
-        throw new Error(
-          "Order has already been paid through another transaction"
-        );
+        throw new Error("Order is already paid");
       }
 
       if (
@@ -11211,8 +11451,25 @@ async function markPaymentSucceeded(stripeSession) {
         !order.stockReserved
       ) {
         throw new Error(
-          "Payment received for an order without an active stock reservation"
+          "Payment received without an active stock reservation"
         );
+      }
+
+      if (order.couponRedemptionId) {
+        const redemption = await confirmCouponRedemption(
+          order._id,
+          session
+        );
+
+        if (
+          !redemption ||
+          redemption._id.toString() !==
+            order.couponRedemptionId.toString()
+        ) {
+          throw new Error(
+            "Coupon redemption does not match order"
+          );
+        }
       }
 
       transaction.status = "succeeded";
@@ -11228,32 +11485,25 @@ async function markPaymentSucceeded(stripeSession) {
       transaction.failureCode = null;
       transaction.failureMessage = null;
 
-      await transaction.save({
-        session: mongoSession
-      });
+      await transaction.save({ session });
 
       order.paymentStatus = "paid";
+      order.stockReserved = false;
+      order.stockReservationExpiresAt = null;
 
       if (order.status === "pending") {
         order.status = "confirmed";
       }
 
-      await order.save({
-        session: mongoSession
-      });
+      await order.save({ session });
     });
   } finally {
-    await mongoSession.endSession();
+    await session.endSession();
   }
 }
 
-async function releaseReservedStock(
-  order,
-  mongoSession
-) {
-  if (!order.stockReserved) {
-    return;
-  }
+async function releaseReservedStock(order, session) {
+  if (!order.stockReserved) return;
 
   for (const item of order.items) {
     const result = await ProductVariant.updateOne(
@@ -11267,16 +11517,12 @@ async function releaseReservedStock(
           "sizes.$.stock": Number(item.quantity)
         }
       },
-      {
-        session: mongoSession
-      }
+      { session }
     );
 
     if (result.matchedCount !== 1) {
       throw new Error(
-        `Unable to restore stock for order item ${
-          item._id || item.productId
-        }`
+        `Unable to restore stock for ${item.productName}`
       );
     }
   }
@@ -11285,19 +11531,16 @@ async function releaseReservedStock(
   order.stockReservationExpiresAt = null;
 }
 
-async function markPaymentFailed(
-  stripeSession,
-  reason
-) {
-  const mongoSession = await mongoose.startSession();
+async function markPaymentFailed(stripeSession, reason) {
+  const session = await mongoose.startSession();
 
   try {
-    await mongoSession.withTransaction(async () => {
+    await session.withTransaction(async () => {
       const transaction = await PaymentTransaction.findOne({
         stripeCheckoutSessionId: stripeSession.id,
         paymentMethod: "stripe",
         transactionType: "payment"
-      }).session(mongoSession);
+      }).session(session);
 
       if (
         !transaction ||
@@ -11306,20 +11549,11 @@ async function markPaymentFailed(
         return;
       }
 
-      if (
-        stripeSession.metadata?.transactionId !==
-          transaction._id.toString() ||
-        stripeSession.metadata?.orderId !==
-          transaction.orderId.toString()
-      ) {
-        throw new Error(
-          "Stripe session metadata does not match transaction"
-        );
-      }
+      validateMetadata(stripeSession, transaction);
 
       const order = await Order.findById(
         transaction.orderId
-      ).session(mongoSession);
+      ).session(session);
 
       if (
         !order ||
@@ -11345,28 +11579,27 @@ async function markPaymentFailed(
 
       transaction.failureMessage = reason;
 
-      await transaction.save({
-        session: mongoSession
-      });
+      await transaction.save({ session });
 
       if (!isCurrentTransaction) {
         return;
       }
 
-      await releaseReservedStock(
-        order,
-        mongoSession
+      await releaseCouponReservation(
+        order._id,
+        reason,
+        session
       );
+
+      await releaseReservedStock(order, session);
 
       order.paymentStatus = "failed";
       order.status = "cancelled";
 
-      await order.save({
-        session: mongoSession
-      });
+      await order.save({ session });
     });
   } finally {
-    await mongoSession.endSession();
+    await session.endSession();
   }
 }
 
@@ -11404,20 +11637,14 @@ async function handleWebhook(req, res) {
 
   try {
     switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object;
-
-        if (session.payment_status === "paid") {
-          await markPaymentSucceeded(session);
+      case "checkout.session.completed":
+        if (event.data.object.payment_status === "paid") {
+          await markPaymentSucceeded(event.data.object);
         }
-
         break;
-      }
 
       case "checkout.session.async_payment_succeeded":
-        await markPaymentSucceeded(
-          event.data.object
-        );
+        await markPaymentSucceeded(event.data.object);
         break;
 
       case "checkout.session.async_payment_failed":
@@ -11433,11 +11660,6 @@ async function handleWebhook(req, res) {
           "Checkout session expired"
         );
         break;
-
-      default:
-        console.log(
-          `Unhandled Stripe event: ${event.type}`
-        );
     }
 
     return res.status(200).json({
@@ -15531,4 +15753,5 @@ module.exports = {
   uploadImage,
   uploadSiteImage,
 };
+
 

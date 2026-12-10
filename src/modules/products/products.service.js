@@ -1,6 +1,8 @@
-﻿
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 const repository = require("./products.repository");
+const {
+  listFilteredProducts
+} = require("./products.filters");
 
 const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
@@ -17,15 +19,27 @@ function makeError(message, statusCode) {
 }
 
 async function list(query = {}) {
-  const page = Math.max(1, Number(query.page) || 1);
-  const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+  const page = Math.max(
+    1,
+    Math.floor(Number(query.page) || 1)
+  );
+
+  const limit = Math.min(
+    100,
+    Math.max(1, Math.floor(Number(query.limit) || 20))
+  );
+
   const skip = (page - 1) * limit;
 
   const filter = {};
 
   if (query.search) {
     const search = String(query.search).trim();
-    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const escapedSearch = search.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
 
     filter.$or = [
       { name: { $regex: escapedSearch, $options: "i" } },
@@ -34,12 +48,34 @@ async function list(query = {}) {
     ];
   }
 
-  if (query.categoryId && mongoose.isValidObjectId(query.categoryId)) {
-    filter.categoryId = query.categoryId;
+  if (query.categoryId) {
+    if (!mongoose.isValidObjectId(query.categoryId)) {
+      throw makeError("Invalid category ID", 400);
+    }
+
+    filter.$and = [
+      {
+        $or: [
+          { categoryId: query.categoryId },
+          { subcategoryIds: query.categoryId }
+        ]
+      }
+    ];
   }
 
   if (query.isActive !== undefined) {
-    filter.isActive = query.isActive === "true";
+    filter.isActive = String(query.isActive) === "true";
+  }
+
+  if (String(query.storefront) === "true") {
+    filter.isActive = true;
+
+    return listFilteredProducts(
+      filter,
+      query,
+      page,
+      limit
+    );
   }
 
   const [products, total] = await Promise.all([
@@ -57,7 +93,8 @@ async function list(query = {}) {
     ...product,
     variants: variants.filter(
       variant =>
-        variant.productId.toString() === product._id.toString()
+        variant.productId.toString() ===
+        product._id.toString()
     )
   }));
 
@@ -79,7 +116,8 @@ async function getById(id) {
     return null;
   }
 
-  const variants = await repository.findVariantsByProductId(product._id);
+  const variants =
+    await repository.findVariantsByProductId(product._id);
 
   return {
     ...product,
@@ -91,7 +129,10 @@ async function create(data) {
   const { variants, ...productData } = data;
 
   if (!Array.isArray(variants) || variants.length === 0) {
-    throw makeError("At least one product variant is required", 400);
+    throw makeError(
+      "At least one product variant is required",
+      400
+    );
   }
 
   let product;
@@ -122,8 +163,11 @@ async function create(data) {
       await Promise.all([
         repository.deleteVariants(product._id),
         repository.deleteProduct(product._id)
-      ]).catch((cleanupError) => {
-        console.error("Product creation cleanup failed:", cleanupError);
+      ]).catch(cleanupError => {
+        console.error(
+          "Product creation cleanup failed:",
+          cleanupError
+        );
       });
     }
 
@@ -148,7 +192,10 @@ async function update(id, data) {
     await repository.deleteVariants(product._id);
 
     if (variants.length) {
-      await repository.createVariants(product._id, variants);
+      await repository.createVariants(
+        product._id,
+        variants
+      );
     }
   }
 
@@ -182,7 +229,8 @@ async function deletePermanently(id) {
 
   try {
     await session.withTransaction(async () => {
-      const product = await Product.findById(id).session(session);
+      const product = await Product.findById(id)
+        .session(session);
 
       if (!product) {
         throw makeError("Product not found", 404);
