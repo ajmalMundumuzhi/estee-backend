@@ -1,20 +1,24 @@
-
 const service = require("./banner.service");
+
 const {
   createBannerSchema,
   updateBannerSchema
 } = require("./banner.validation");
-const cloudinaryService = require("../../services/cloudinary.service");
+
+const cloudinaryService = require(
+  "../../services/cloudinary.service"
+);
 
 function handleError(res, error) {
-  const status = error.statusCode ||
-    (
-      error.name === "ValidationError" ||
-      error.name === "CastError" ||
-      error.name === "ZodError"
-        ? 400
-        : 500
-    );
+  const status = error.statusCode || (
+    [
+      "ValidationError",
+      "CastError",
+      "ZodError"
+    ].includes(error.name)
+      ? 400
+      : 500
+  );
 
   if (status === 500) {
     console.error("BANNERS API ERROR:", error);
@@ -30,11 +34,35 @@ function handleError(res, error) {
 
 async function list(req, res) {
   try {
-    const includeInactive =
-      req.query.includeInactive === "true" &&
-      req.admin?.role === "admin";
+    const banners = await service.listBanners();
 
-    const banners = await service.listBanners(includeInactive);
+    return res.json({
+      success: true,
+      data: banners
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listAdmin(req, res) {
+  try {
+    const banners = await service.listBanners(true);
+
+    return res.json({
+      success: true,
+      data: banners
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listCategory(req, res) {
+  try {
+    const banners = await service.listCategoryBanners(
+      req.params.category
+    );
 
     return res.json({
       success: true,
@@ -76,7 +104,11 @@ async function create(req, res) {
 async function update(req, res) {
   try {
     const data = updateBannerSchema.parse(req.body);
-    const banner = await service.updateBanner(req.params.id, data);
+
+    const banner = await service.updateBanner(
+      req.params.id,
+      data
+    );
 
     return res.json({
       success: true,
@@ -90,7 +122,9 @@ async function update(req, res) {
 
 async function deactivate(req, res) {
   try {
-    const banner = await service.deactivateBanner(req.params.id);
+    const banner = await service.deactivateBanner(
+      req.params.id
+    );
 
     return res.json({
       success: true,
@@ -104,7 +138,7 @@ async function deactivate(req, res) {
 
 async function uploadBannerImages(req, res) {
   try {
-    if (!req.files || req.files.length === 0) {
+    if (!req.files || !req.files.length) {
       return res.status(400).json({
         success: false,
         message: "Please select at least one image"
@@ -112,7 +146,7 @@ async function uploadBannerImages(req, res) {
     }
 
     const results = await Promise.all(
-      req.files.map((file) =>
+      req.files.map(file =>
         cloudinaryService.uploadImage(
           file.buffer,
           "adya/banners"
@@ -123,7 +157,7 @@ async function uploadBannerImages(req, res) {
     return res.json({
       success: true,
       message: "Banner images uploaded successfully",
-      images: results.map((result) => ({
+      images: results.map(result => ({
         imageUrl: result.secure_url,
         publicId: result.public_id
       }))
@@ -135,6 +169,8 @@ async function uploadBannerImages(req, res) {
 
 module.exports = {
   list,
+  listAdmin,
+  listCategory,
   getById,
   create,
   update,

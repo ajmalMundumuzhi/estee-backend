@@ -1,8 +1,23 @@
-
 const CurrencyRate = require("../../models/CurrencyRate");
+const ShippingRate = require("../../models/ShippingRate");
 
 async function findRates() {
   return CurrencyRate.findOne({ key: "AUD" }).lean();
+}
+
+async function findConfiguredCurrencies() {
+  const currencies = await ShippingRate.distinct("currency", {
+    isActive: true
+  });
+
+  return [
+    ...new Set([
+      "AUD",
+      ...currencies
+        .map(currency => String(currency).trim().toUpperCase())
+        .filter(currency => /^[A-Z]{3}$/.test(currency))
+    ])
+  ];
 }
 
 async function saveRates(data) {
@@ -30,5 +45,6 @@ async function saveRates(data) {
 
 module.exports = {
   findRates,
+  findConfiguredCurrencies,
   saveRates
 };

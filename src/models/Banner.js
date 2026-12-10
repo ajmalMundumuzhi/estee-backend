@@ -1,7 +1,11 @@
-
 const mongoose = require("mongoose");
 
 const bannerSchema = new mongoose.Schema({
+  categoryId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Category",
+    default: null
+  },
   eyebrow: {
     type: String,
     trim: true,
@@ -60,6 +64,12 @@ const bannerSchema = new mongoose.Schema({
   timestamps: true
 });
 
-bannerSchema.index({ isActive: 1, displayOrder: 1 });
+bannerSchema.index({
+  categoryId: 1,
+  isActive: 1,
+  displayOrder: 1
+});
 
-module.exports = mongoose.model("Banner", bannerSchema);
+module.exports =
+  mongoose.models.Banner ||
+  mongoose.model("Banner", bannerSchema);

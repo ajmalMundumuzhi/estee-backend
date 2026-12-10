@@ -67,6 +67,58 @@ const orderItemSchema = new mongoose.Schema({
   }
 }, { _id: false });
 
+const couponSnapshotSchema = new mongoose.Schema({
+  couponId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Coupon",
+    required: true
+  },
+  code: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    required: true
+  },
+  name: {
+    type: String,
+    default: ""
+  },
+  discountType: {
+    type: String,
+    enum: ["percent", "fixed", "free_shipping"],
+    required: true
+  },
+  discountValue: {
+    type: Number,
+    required: true,
+    min: 0
+  },
+  minimumOrderAmountAUD: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  maximumDiscountAmountAUD: {
+    type: Number,
+    min: 0,
+    default: null
+  },
+  eligibleSubtotalAUD: {
+    type: Number,
+    required: true,
+    min: 0
+  },
+  eligibleSubtotal: {
+    type: Number,
+    required: true,
+    min: 0
+  },
+  appliedAt: {
+    type: Date,
+    default: Date.now
+  }
+}, { _id: false });
+
 const orderSchema = new mongoose.Schema({
   orderNumber: {
     type: String,
@@ -125,6 +177,12 @@ const orderSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     required: true
   },
+  baseCurrency: {
+    type: String,
+    enum: ["AUD"],
+    default: "AUD",
+    immutable: true
+  },
   subtotalAUD: {
     type: Number,
     required: true,
@@ -134,6 +192,45 @@ const orderSchema = new mongoose.Schema({
     type: Number,
     required: true,
     min: 0
+  },
+  coupon: {
+    type: couponSnapshotSchema,
+    default: null
+  },
+  couponRedemptionId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "CouponRedemption",
+    default: null
+  },
+  discountAmountAUD: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  shippingDiscountAUD: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  totalDiscountAUD: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  discountedSubtotalAUD: {
+    type: Number,
+    min: 0,
+    default: null
+  },
+  finalShippingChargeAUD: {
+    type: Number,
+    min: 0,
+    default: null
+  },
+  originalTotalAmountAUD: {
+    type: Number,
+    min: 0,
+    default: null
   },
   totalAmountAUD: {
     type: Number,
@@ -163,6 +260,36 @@ const orderSchema = new mongoose.Schema({
     required: true,
     min: 0
   },
+  discountAmount: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  shippingDiscount: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  totalDiscount: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
+  discountedSubtotal: {
+    type: Number,
+    min: 0,
+    default: null
+  },
+  finalShippingCharge: {
+    type: Number,
+    min: 0,
+    default: null
+  },
+  originalTotalAmount: {
+    type: Number,
+    min: 0,
+    default: null
+  },
   totalAmount: {
     type: Number,
     required: true,
@@ -170,8 +297,10 @@ const orderSchema = new mongoose.Schema({
   },
   currency: {
     type: String,
-    enum: ["AUD", "NZD", "USD", "CAD", "GBP", "MYR", "SGD"],
-    required: true
+    required: true,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{3}$/
   },
   paymentMethod: {
     type: String,
@@ -180,7 +309,13 @@ const orderSchema = new mongoose.Schema({
   },
   paymentStatus: {
     type: String,
-    enum: ["pending", "paid", "failed", "refunded", "partially_refunded"],
+    enum: [
+      "pending",
+      "paid",
+      "failed",
+      "refunded",
+      "partially_refunded"
+    ],
     default: "pending"
   },
   paymentTransactionId: {
@@ -190,7 +325,14 @@ const orderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled"],
+    enum: [
+      "pending",
+      "confirmed",
+      "processing",
+      "shipped",
+      "delivered",
+      "cancelled"
+    ],
     default: "pending"
   },
   stockReserved: {
@@ -216,8 +358,25 @@ const orderSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 orderSchema.index({ customerEmail: 1 });
-orderSchema.index({ customerId: 1, status: 1 });
-orderSchema.index({ stockReserved: 1, stockReservationExpiresAt: 1 });
+
+orderSchema.index({
+  customerId: 1,
+  status: 1
+});
+
+orderSchema.index({
+  stockReserved: 1,
+  stockReservationExpiresAt: 1
+});
+
+orderSchema.index({
+  "coupon.couponId": 1,
+  paymentStatus: 1
+});
+
+orderSchema.index({
+  couponRedemptionId: 1
+});
 
 module.exports =
   mongoose.models.Order ||

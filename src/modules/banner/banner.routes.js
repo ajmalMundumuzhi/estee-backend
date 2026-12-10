@@ -1,4 +1,3 @@
-
 const express = require("express");
 const controller = require("./banner.controller");
 const { requireAdmin } = require("../../middleware/auth");
@@ -8,10 +7,16 @@ const router = express.Router();
 
 router.get("/", controller.list);
 
-router.get("/admin", requireAdmin, (req, res, next) => {
-  req.query.includeInactive = "true";
-  next();
-}, controller.list);
+router.get(
+  "/category/:category",
+  controller.listCategory
+);
+
+router.get(
+  "/admin",
+  requireAdmin,
+  controller.listAdmin
+);
 
 router.post(
   "/upload-image",
@@ -20,12 +25,28 @@ router.post(
   controller.uploadBannerImages
 );
 
-router.get("/:id", requireAdmin, controller.getById);
+router.get(
+  "/:id",
+  requireAdmin,
+  controller.getById
+);
 
-router.post("/", requireAdmin, controller.create);
+router.post(
+  "/",
+  requireAdmin,
+  controller.create
+);
 
-router.patch("/:id", requireAdmin, controller.update);
+router.patch(
+  "/:id",
+  requireAdmin,
+  controller.update
+);
 
-router.delete("/:id", requireAdmin, controller.deactivate);
+router.delete(
+  "/:id",
+  requireAdmin,
+  controller.deactivate
+);
 
 module.exports = router;

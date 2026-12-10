@@ -1,26 +1,78 @@
 ﻿const service = require("./coupons.service");
+
 const {
-  createCouponSchema,
-  updateCouponSchema,
-  validateCouponSchema
-} = require("./coupons.validation");
+  validateCartCoupon
+} = require("./coupons.cart.service");
 
 function handleError(res, error) {
-  const status = error.statusCode ||
-    (error.name === "ZodError" || error.name === "ValidationError" ? 400 :
-    error.name === "CastError" ? 400 :
-    error.code === 11000 ? 409 : 500);
+  const status =
+    error.statusCode ||
+    (
+      error.name === "ZodError" ||
+      error.name === "ValidationError" ||
+      error.name === "CastError"
+        ? 400
+        : error.code === 11000
+          ? 409
+          : 500
+    );
 
-  return res.status(status).json({
+  if (status >= 500) {
+    console.error(
+      "Coupon API error:",
+      error
+    );
+  }
+
+  const response = {
     success: false,
-    message: status === 500 ? "Internal server error" : error.message
-  });
+
+    message:
+      status === 500
+        ? "Internal server error"
+        : error.message
+  };
+
+  if (error.name === "ZodError") {
+    response.message =
+      error.issues?.[0]?.message ||
+      "Invalid coupon information";
+
+    response.errors =
+      error.issues?.map(issue => ({
+        field: issue.path.join("."),
+        message: issue.message
+      })) || [];
+  }
+
+  return res.status(status).json(
+    response
+  );
 }
 
 async function list(req, res) {
   try {
-    const data = await service.listCoupons(req.admin?.role === "admin");
-    return res.json({ success: true, data });
+    const data =
+      await service.listCoupons(false);
+
+    return res.json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listAdmin(req, res) {
+  try {
+    const data =
+      await service.listCoupons(true);
+
+    return res.json({
+      success: true,
+      data
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -28,7 +80,14 @@ async function list(req, res) {
 
 async function getById(req, res) {
   try {
-    return res.json({ success: true, data: await service.getCoupon(req.params.id) });
+    const data = await service.getCoupon(
+      req.params.id
+    );
+
+    return res.json({
+      success: true,
+      data
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -36,10 +95,15 @@ async function getById(req, res) {
 
 async function create(req, res) {
   try {
-    const data = createCouponSchema.parse(req.body);
+    const data =
+      await service.createCoupon(
+        req.body
+      );
+
     return res.status(201).json({
       success: true,
-      data: await service.createCoupon(data)
+      message: "Coupon created successfully",
+      data
     });
   } catch (error) {
     return handleError(res, error);
@@ -48,10 +112,16 @@ async function create(req, res) {
 
 async function update(req, res) {
   try {
-    const data = updateCouponSchema.parse(req.body);
+    const data =
+      await service.updateCoupon(
+        req.params.id,
+        req.body
+      );
+
     return res.json({
       success: true,
-      data: await service.updateCoupon(req.params.id, data)
+      message: "Coupon updated successfully",
+      data
     });
   } catch (error) {
     return handleError(res, error);
@@ -60,8 +130,14 @@ async function update(req, res) {
 
 async function remove(req, res) {
   try {
-    await service.deleteCoupon(req.params.id);
-    return res.json({ success: true, message: "Coupon deleted successfully" });
+    await service.deleteCoupon(
+      req.params.id
+    );
+
+    return res.json({
+      success: true,
+      message: "Coupon deleted successfully"
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -69,14 +145,31 @@ async function remove(req, res) {
 
 async function validate(req, res) {
   try {
-    const data = validateCouponSchema.parse(req.body);
+    const customerId =
+      req.user?.id || null;
+
+    const data =
+      await validateCartCoupon(
+        req.body,
+        customerId
+      );
+
     return res.json({
       success: true,
-      data: await service.validateCoupon(data.code, data.orderAmount)
+      message: "Coupon applied successfully",
+      data
     });
   } catch (error) {
     return handleError(res, error);
   }
 }
 
-module.exports = { list, getById, create, update, remove, validate };
+module.exports = {
+  list,
+  listAdmin,
+  getById,
+  create,
+  update,
+  remove,
+  validate
+};

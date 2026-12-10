@@ -1,5 +1,5 @@
-
 const mongoose = require("mongoose");
+
 const Order = require("../../models/Order");
 const PaymentTransaction = require("../../models/PaymentTransaction");
 const ProductVariant = require("../../models/ProductVariant");
@@ -9,87 +9,146 @@ const {
   getStripeWebhookSecret
 } = require("./stripe.client");
 
+const {
+  validateStripePayment
+} = require("../../utils/stripe-money");
+
+const {
+  confirmCouponRedemption,
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
+
+function validateMetadata(stripeSession, transaction) {
+  if (
+    stripeSession.metadata?.transactionId !==
+      transaction._id.toString() ||
+    stripeSession.metadata?.orderId !==
+      transaction.orderId.toString()
+  ) {
+    throw new Error(
+      "Stripe session metadata does not match transaction"
+    );
+  }
+}
+
 async function markPaymentSucceeded(stripeSession) {
-  const mongoSession = await mongoose.startSession();
+  const session = await mongoose.startSession();
 
   try {
-    await mongoSession.withTransaction(async () => {
+    await session.withTransaction(async () => {
       const transaction = await PaymentTransaction.findOne({
         stripeCheckoutSessionId: stripeSession.id,
         paymentMethod: "stripe",
         transactionType: "payment"
-      }).session(mongoSession);
+      }).session(session);
 
       if (!transaction) {
         throw new Error("Payment transaction not found");
       }
 
-      if (
-        stripeSession.metadata?.transactionId !== transaction._id.toString() ||
-        stripeSession.metadata?.orderId !== transaction.orderId.toString()
-      ) {
-        throw new Error("Stripe session metadata does not match transaction");
-      }
+      validateMetadata(stripeSession, transaction);
 
       if (stripeSession.payment_status !== "paid") {
         throw new Error("Stripe payment is not completed");
       }
 
-      const expectedAmount = Math.round(Number(transaction.amount) * 100);
-
-      if (Number(stripeSession.amount_total) !== expectedAmount) {
-        throw new Error("Stripe payment amount does not match transaction");
-      }
-
-      if (
-        String(stripeSession.currency).toUpperCase() !==
-        String(transaction.currency).toUpperCase()
-      ) {
-        throw new Error("Stripe payment currency does not match transaction");
-      }
-
-      const order = await Order.findById(transaction.orderId).session(
-        mongoSession
+      validateStripePayment(
+        transaction.amount,
+        transaction.currency,
+        stripeSession.amount_total,
+        stripeSession.currency
       );
+
+      const order = await Order.findById(
+        transaction.orderId
+      ).session(session);
 
       if (!order) {
         throw new Error("Order not found");
       }
 
+      validateStripePayment(
+        order.totalAmount,
+        order.currency,
+        stripeSession.amount_total,
+        stripeSession.currency
+      );
+
       if (transaction.status === "succeeded") {
         return;
       }
 
+      if (
+        order.paymentTransactionId?.toString() !==
+        transaction._id.toString()
+      ) {
+        throw new Error(
+          "Payment transaction is no longer associated with this order"
+        );
+      }
+
+      if (order.paymentStatus === "paid") {
+        throw new Error("Order is already paid");
+      }
+
+      if (
+        order.status === "cancelled" ||
+        !order.stockReserved
+      ) {
+        throw new Error(
+          "Payment received without an active stock reservation"
+        );
+      }
+
+      if (order.couponRedemptionId) {
+        const redemption = await confirmCouponRedemption(
+          order._id,
+          session
+        );
+
+        if (
+          !redemption ||
+          redemption._id.toString() !==
+            order.couponRedemptionId.toString()
+        ) {
+          throw new Error(
+            "Coupon redemption does not match order"
+          );
+        }
+      }
+
       transaction.status = "succeeded";
+
       transaction.stripePaymentIntentId =
         typeof stripeSession.payment_intent === "string"
           ? stripeSession.payment_intent
           : stripeSession.payment_intent?.id || null;
-      transaction.paidAt = transaction.paidAt || new Date();
+
+      transaction.paidAt =
+        transaction.paidAt || new Date();
+
       transaction.failureCode = null;
       transaction.failureMessage = null;
 
-      await transaction.save({ session: mongoSession });
+      await transaction.save({ session });
 
-      if (order.paymentStatus !== "paid") {
-        order.paymentStatus = "paid";
+      order.paymentStatus = "paid";
+      order.stockReserved = false;
+      order.stockReservationExpiresAt = null;
 
-        if (order.status === "pending") {
-          order.status = "confirmed";
-        }
-
-        await order.save({ session: mongoSession });
+      if (order.status === "pending") {
+        order.status = "confirmed";
       }
+
+      await order.save({ session });
     });
   } finally {
-    await mongoSession.endSession();
+    await session.endSession();
   }
 }
 
-async function releaseReservedStock(order, mongoSession) {
-  if (!order.stockReserved) {
-    return;
-  }
+async function releaseReservedStock(order, session) {
+  if (!order.stockReserved) return;
 
   for (const item of order.items) {
     const result = await ProductVariant.updateOne(
@@ -103,14 +162,12 @@ async function releaseReservedStock(order, mongoSession) {
           "sizes.$.stock": Number(item.quantity)
         }
       },
-      {
-        session: mongoSession
-      }
+      { session }
     );
 
     if (result.matchedCount !== 1) {
       throw new Error(
-        `Unable to restore stock for order item ${item._id || item.productId}`
+        `Unable to restore stock for ${item.productName}`
       );
     }
   }
@@ -120,63 +177,74 @@ async function releaseReservedStock(order, mongoSession) {
 }
 
 async function markPaymentFailed(stripeSession, reason) {
-  const mongoSession = await mongoose.startSession();
+  const session = await mongoose.startSession();
 
   try {
-    await mongoSession.withTransaction(async () => {
+    await session.withTransaction(async () => {
       const transaction = await PaymentTransaction.findOne({
         stripeCheckoutSessionId: stripeSession.id,
         paymentMethod: "stripe",
         transactionType: "payment"
-      }).session(mongoSession);
+      }).session(session);
 
-      if (!transaction || transaction.status === "succeeded") {
+      if (
+        !transaction ||
+        transaction.status === "succeeded"
+      ) {
         return;
       }
 
+      validateMetadata(stripeSession, transaction);
+
+      const order = await Order.findById(
+        transaction.orderId
+      ).session(session);
+
       if (
-        stripeSession.metadata?.transactionId !== transaction._id.toString() ||
-        stripeSession.metadata?.orderId !== transaction.orderId.toString()
+        !order ||
+        order.paymentStatus === "paid"
       ) {
-        throw new Error("Stripe session metadata does not match transaction");
-      }
-
-      const order = await Order.findById(transaction.orderId).session(
-        mongoSession
-      );
-
-      if (!order || order.paymentStatus === "paid") {
         return;
       }
 
       const isCurrentTransaction =
-        order.paymentTransactionId?.toString() === transaction._id.toString();
+        order.paymentTransactionId?.toString() ===
+        transaction._id.toString();
 
-      transaction.status =
-        reason === "Checkout session expired" ? "cancelled" : "failed";
+      const isExpired =
+        reason === "Checkout session expired";
 
-      transaction.failureCode =
-        reason === "Checkout session expired"
-          ? "checkout_session_expired"
-          : "payment_failed";
+      transaction.status = isExpired
+        ? "cancelled"
+        : "failed";
+
+      transaction.failureCode = isExpired
+        ? "checkout_session_expired"
+        : "payment_failed";
 
       transaction.failureMessage = reason;
 
-      await transaction.save({ session: mongoSession });
+      await transaction.save({ session });
 
       if (!isCurrentTransaction) {
         return;
       }
 
-      await releaseReservedStock(order, mongoSession);
+      await releaseCouponReservation(
+        order._id,
+        reason,
+        session
+      );
+
+      await releaseReservedStock(order, session);
 
       order.paymentStatus = "failed";
       order.status = "cancelled";
 
-      await order.save({ session: mongoSession });
+      await order.save({ session });
     });
   } finally {
-    await mongoSession.endSession();
+    await session.endSession();
   }
 }
 
@@ -201,7 +269,10 @@ async function handleWebhook(req, res) {
       webhookSecret
     );
   } catch (error) {
-    console.error("Stripe webhook signature error:", error.message);
+    console.error(
+      "Stripe webhook signature error:",
+      error.message
+    );
 
     return res.status(400).json({
       success: false,
@@ -211,15 +282,11 @@ async function handleWebhook(req, res) {
 
   try {
     switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object;
-
-        if (session.payment_status === "paid") {
-          await markPaymentSucceeded(session);
+      case "checkout.session.completed":
+        if (event.data.object.payment_status === "paid") {
+          await markPaymentSucceeded(event.data.object);
         }
-
         break;
-      }
 
       case "checkout.session.async_payment_succeeded":
         await markPaymentSucceeded(event.data.object);
@@ -238,9 +305,6 @@ async function handleWebhook(req, res) {
           "Checkout session expired"
         );
         break;
-
-      default:
-        console.log(`Unhandled Stripe event: ${event.type}`);
     }
 
     return res.status(200).json({
@@ -248,7 +312,10 @@ async function handleWebhook(req, res) {
       received: true
     });
   } catch (error) {
-    console.error("Stripe webhook processing error:", error);
+    console.error(
+      "Stripe webhook processing error:",
+      error
+    );
 
     return res.status(500).json({
       success: false,

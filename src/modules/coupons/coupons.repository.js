@@ -1,31 +1,189 @@
 ﻿const Coupon = require("../../models/Coupon");
+const CouponRedemption = require("../../models/CouponRedemption");
 
-function findAll(filter = {}) {
-  return Coupon.find(filter).sort({ createdAt: -1 });
+function withSession(query, session) {
+  return session ? query.session(session) : query;
 }
 
-function findById(id) {
-  return Coupon.findById(id);
+function findAll(filter = {}, session = null) {
+  return withSession(
+    Coupon.find({
+      ...filter,
+      isDeleted: { $ne: true }
+    }).sort({ createdAt: -1 }),
+    session
+  );
 }
 
-function findByCode(code) {
-  return Coupon.findOne({ code });
+function findById(id, session = null) {
+  return withSession(
+    Coupon.findOne({
+      _id: id,
+      isDeleted: { $ne: true }
+    }),
+    session
+  );
 }
 
-function create(data) {
-  return Coupon.create(data);
+function findByCode(code, session = null) {
+  return withSession(
+    Coupon.findOne({
+      code: String(code).trim().toUpperCase(),
+      isDeleted: { $ne: true }
+    }),
+    session
+  );
 }
 
-function update(id, data) {
-  return Coupon.findByIdAndUpdate(id, data, {
-    returnDocument: "after",
-    runValidators: true
-  });
+function findByCodeIncludingDeleted(
+  code,
+  session = null
+) {
+  return withSession(
+    Coupon.findOne({
+      code: String(code).trim().toUpperCase()
+    }),
+    session
+  );
 }
 
-function remove(id) {
-  return Coupon.findByIdAndDelete(id);
+async function create(data, session = null) {
+  const coupon = new Coupon(data);
+
+  return coupon.save(
+    session ? { session } : {}
+  );
 }
 
-module.exports = { findAll, findById, findByCode, create, update, remove };
+async function update(id, data, session = null) {
+  const coupon = await findById(id, session);
 
+  if (!coupon) {
+    return null;
+  }
+
+  coupon.set(data);
+
+  return coupon.save(
+    session ? { session } : {}
+  );
+}
+
+function remove(id, session = null) {
+  return Coupon.findOneAndUpdate(
+    {
+      _id: id,
+      isDeleted: { $ne: true }
+    },
+    {
+      $set: {
+        isDeleted: true,
+        isActive: false
+      }
+    },
+    {
+      returnDocument: "after",
+      runValidators: true,
+      ...(session ? { session } : {})
+    }
+  );
+}
+
+function findRedemptionByOrderId(
+  orderId,
+  session = null
+) {
+  return withSession(
+    CouponRedemption.findOne({ orderId }),
+    session
+  );
+}
+
+function countCouponRedemptions(
+  couponId,
+  session = null
+) {
+  return withSession(
+    CouponRedemption.countDocuments({
+      couponId,
+      status: "redeemed"
+    }),
+    session
+  );
+}
+
+function countCouponReservations(
+  couponId,
+  session = null
+) {
+  return withSession(
+    CouponRedemption.countDocuments({
+      couponId,
+      status: "reserved"
+    }),
+    session
+  );
+}
+
+function countCustomerCouponUsage(
+  couponId,
+  customerId,
+  session = null
+) {
+  return withSession(
+    CouponRedemption.countDocuments({
+      couponId,
+      customerId,
+      status: {
+        $in: ["reserved", "redeemed"]
+      }
+    }),
+    session
+  );
+}
+
+async function createRedemption(
+  data,
+  session = null
+) {
+  const redemption = new CouponRedemption(data);
+
+  return redemption.save(
+    session ? { session } : {}
+  );
+}
+
+function findExpiredReservations(
+  now = new Date(),
+  limit = 100,
+  session = null
+) {
+  return withSession(
+    CouponRedemption.find({
+      status: "reserved",
+      reservationExpiresAt: {
+        $ne: null,
+        $lte: now
+      }
+    })
+      .sort({ reservationExpiresAt: 1 })
+      .limit(limit),
+    session
+  );
+}
+
+module.exports = {
+  findAll,
+  findById,
+  findByCode,
+  findByCodeIncludingDeleted,
+  create,
+  update,
+  remove,
+  findRedemptionByOrderId,
+  countCouponRedemptions,
+  countCouponReservations,
+  countCustomerCouponUsage,
+  createRedemption,
+  findExpiredReservations
+};

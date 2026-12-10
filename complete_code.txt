@@ -1,6 +1,7 @@
 ﻿
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\create-admin.js ==========
+==================================================
+FILE: create-admin.js
+==================================================
 
 
 require("dotenv").config();
@@ -30,14 +31,14 @@ async function main() {
     .trim()
     .toLowerCase();
 
-  const password = await ask("Admin password (minimum 12 characters): ");
+  const password = await ask("Admin password (minimum 10 characters): ");
 
   if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
     throw new Error("Please enter a valid email address");
   }
 
-  if (password.length < 12) {
-    throw new Error("Password must be at least 12 characters");
+  if (password.length < 10) {
+    throw new Error("Password must be at least 10 characters");
   }
 
   const existing = await AdminUser.findOne({ email });
@@ -49,7 +50,7 @@ async function main() {
   const hashedPassword = await bcrypt.hash(password, 12);
 
   await AdminUser.create({
-    name: "ADYA Admin",
+    name: "Estee Admin",
     email,
     password: hashedPassword,
     role: "admin",
@@ -70,8 +71,9 @@ main()
   });
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\package.json ==========
+==================================================
+FILE: package.json
+==================================================
 
 {
   "name": "backend",
@@ -105,8 +107,9 @@ main()
 }
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\app.js ==========
+==================================================
+FILE: src\app.js
+==================================================
 
 
 const express = require("express");
@@ -142,6 +145,7 @@ const app = express();
 const allowedOrigins = [
   "http://localhost:5173",
   "https://silky-lightseagreen-fox-90.hostingersite.com",
+  "https://esteeofficial.com"
 ];
 
 app.use(
@@ -205,8 +209,40 @@ app.use((req, res) => {
 module.exports = app;
 
 
+==================================================
+FILE: src\server.js
+==================================================
 
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\config\cloudinary.js ==========
+
+require("dotenv").config();
+require("./models");
+
+const app = require("./app");
+const connectDB = require("./config/db");
+
+const PORT = process.env.PORT || 5000;
+
+async function startServer() {
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters");
+  }
+
+  await connectDB();
+
+  app.listen(PORT, () => {
+    console.log(`ADYA server running on port ${PORT}`);
+  });
+}
+
+startServer().catch((error) => {
+  console.error("Server startup failed:", error.message);
+  process.exit(1);
+});
+
+
+==================================================
+FILE: src\config\cloudinary.js
+==================================================
 
 const cloudinary = require("cloudinary").v2;
 
@@ -218,8 +254,9 @@ cloudinary.config({
 
 module.exports = cloudinary;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\config\db.js ==========
+==================================================
+FILE: src\config\db.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -235,8 +272,9 @@ async function connectDB() {
 module.exports = connectDB;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\config\email.js ==========
+==================================================
+FILE: src\config\email.js
+==================================================
 
 
 const nodemailer = require("nodemailer");
@@ -293,8 +331,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\middleware\auth.js ==========
+==================================================
+FILE: src\middleware\auth.js
+==================================================
 
 
 const jwt = require("jsonwebtoken");
@@ -417,8 +456,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\middleware\siteSettingsUpload.js ==========
+==================================================
+FILE: src\middleware\siteSettingsUpload.js
+==================================================
 
 
 const multer = require("multer");
@@ -451,8 +491,9 @@ const upload = multer({
 module.exports = upload;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\middleware\upload.js ==========
+==================================================
+FILE: src\middleware\upload.js
+==================================================
 
 
 const multer = require("multer");
@@ -480,8 +521,9 @@ const upload = multer({
 module.exports = upload;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Address.js ==========
+==================================================
+FILE: src\models\Address.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -553,8 +595,9 @@ module.exports =
   mongoose.models.Address ||
   mongoose.model("Address", addressSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\AdminUser.js ==========
+==================================================
+FILE: src\models\AdminUser.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -575,8 +618,9 @@ const adminUserSchema = new mongoose.Schema({
 module.exports = mongoose.model("AdminUser", adminUserSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Banner.js ==========
+==================================================
+FILE: src\models\Banner.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -645,8 +689,9 @@ bannerSchema.index({ isActive: 1, displayOrder: 1 });
 module.exports = mongoose.model("Banner", bannerSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Cart.js ==========
+==================================================
+FILE: src\models\Cart.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -695,8 +740,9 @@ const cartSchema = new mongoose.Schema(
 module.exports =
   mongoose.models.Cart || mongoose.model("Cart", cartSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Category.js ==========
+==================================================
+FILE: src\models\Category.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -716,8 +762,9 @@ categorySchema.index({ parentId: 1 });
 
 module.exports = mongoose.model("Category", categorySchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Coupon.js ==========
+==================================================
+FILE: src\models\Coupon.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -733,8 +780,9 @@ const couponSchema = new mongoose.Schema({
 module.exports = mongoose.model("Coupon", couponSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\CurrencyRate.js ==========
+==================================================
+FILE: src\models\CurrencyRate.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -779,8 +827,9 @@ module.exports =
   mongoose.model("CurrencyRate", currencyRateSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\index.js ==========
+==================================================
+FILE: src\models\index.js
+==================================================
 
 require("./Category");
 require("./Offer");
@@ -795,8 +844,9 @@ require("./SiteSetting");
 require("./PageVisit");
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\InventoryLogs.js ==========
+==================================================
+FILE: src\models\InventoryLogs.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -872,8 +922,9 @@ module.exports =
   mongoose.models.InventoryLog ||
   mongoose.model("InventoryLog", inventoryLogSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Offer.js ==========
+==================================================
+FILE: src\models\Offer.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -888,8 +939,9 @@ const offerSchema = new mongoose.Schema({
 module.exports = mongoose.model("Offer", offerSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Order.js ==========
+==================================================
+FILE: src\models\Order.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -1116,8 +1168,9 @@ module.exports =
   mongoose.models.Order ||
   mongoose.model("Order", orderSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\PageVisit.js ==========
+==================================================
+FILE: src\models\PageVisit.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -1132,8 +1185,9 @@ pageVisitSchema.index({ pageName: 1, visitDate: 1 });
 module.exports = mongoose.model("PageVisit", pageVisitSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\PaymentSettings.js ==========
+==================================================
+FILE: src\models\PaymentSettings.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1200,8 +1254,9 @@ const paymentSettingSchema = new mongoose.Schema(
 
 module.exports = mongoose.model("PaymentSetting", paymentSettingSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\PaymentTransaction.js ==========
+==================================================
+FILE: src\models\PaymentTransaction.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1334,8 +1389,9 @@ module.exports =
   mongoose.model("PaymentTransaction", paymentTransactionSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Product.js ==========
+==================================================
+FILE: src\models\Product.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -1389,8 +1445,9 @@ productSchema.index({ name: "text", description: "text" });
 
 module.exports = mongoose.model("Product", productSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\ProductReview.js ==========
+==================================================
+FILE: src\models\ProductReview.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1490,8 +1547,9 @@ module.exports =
   mongoose.model("ProductReview", productReviewSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\ProductVariant.js ==========
+==================================================
+FILE: src\models\ProductVariant.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1566,8 +1624,9 @@ module.exports =
   mongoose.model("ProductVariant", productVariantSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\ShippingRate.js ==========
+==================================================
+FILE: src\models\ShippingRate.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1682,8 +1741,9 @@ module.exports =
   mongoose.model("ShippingRate", shippingRateSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\SiteSetting.js ==========
+==================================================
+FILE: src\models\SiteSetting.js
+==================================================
 
 const mongoose = require("mongoose");
 
@@ -1705,8 +1765,9 @@ const siteSettingSchema = new mongoose.Schema({
 module.exports = mongoose.models.SiteSetting ||
   mongoose.model("SiteSetting", siteSettingSchema);
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\User.js ==========
+==================================================
+FILE: src\models\User.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1758,8 +1819,9 @@ module.exports = mongoose.models.User ||
   mongoose.model("User", userSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\models\Wishlist.js ==========
+==================================================
+FILE: src\models\Wishlist.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -1795,8 +1857,9 @@ module.exports = mongoose.models.Wishlist ||
   mongoose.model("Wishlist", wishlistSchema);
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\addresses\addresses.controller.js ==========
+==================================================
+FILE: src\modules\addresses\addresses.controller.js
+==================================================
 
 const service = require("./addresses.service");
 
@@ -1896,8 +1959,9 @@ module.exports = {
   setDefaultAddress,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\addresses\addresses.repository.js ==========
+==================================================
+FILE: src\modules\addresses\addresses.repository.js
+==================================================
 
 const Address = require("../../models/Address");
 
@@ -1971,8 +2035,9 @@ module.exports = {
   findMostRecent,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\addresses\addresses.routes.js ==========
+==================================================
+FILE: src\modules\addresses\addresses.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./addresses.controller");
@@ -1990,8 +2055,9 @@ router.patch("/:id/default", controller.setDefaultAddress);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\addresses\addresses.service.js ==========
+==================================================
+FILE: src\modules\addresses\addresses.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./addresses.repository");
@@ -2168,8 +2234,9 @@ module.exports = {
   setDefaultAddress,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\analytics\analytics.controller.js ==========
+==================================================
+FILE: src\modules\analytics\analytics.controller.js
+==================================================
 
 
 const service = require("./analytics.service");
@@ -2237,8 +2304,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\analytics\analytics.repository.js ==========
+==================================================
+FILE: src\modules\analytics\analytics.repository.js
+==================================================
 
 
 const PageVisit = require("../../models/PageVisit");
@@ -2427,8 +2495,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\analytics\analytics.routes.js ==========
+==================================================
+FILE: src\modules\analytics\analytics.routes.js
+==================================================
 
 
 const express = require("express");
@@ -2444,8 +2513,9 @@ router.get("/dashboard", requireAdmin, controller.dashboard);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\analytics\analytics.service.js ==========
+==================================================
+FILE: src\modules\analytics\analytics.service.js
+==================================================
 
 
 const repository = require("./analytics.repository");
@@ -2589,8 +2659,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\analytics\analytics.validation.js ==========
+==================================================
+FILE: src\modules\analytics\analytics.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -2601,8 +2672,9 @@ const trackVisitSchema = z.object({
 module.exports = { trackVisitSchema };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\auth\auth.controller.js ==========
+==================================================
+FILE: src\modules\auth\auth.controller.js
+==================================================
 
 const service = require("./auth.service");
 const { loginSchema } = require("./auth.validation");
@@ -2631,8 +2703,9 @@ async function login(req, res) {
 module.exports = { login };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\auth\auth.repository.js ==========
+==================================================
+FILE: src\modules\auth\auth.repository.js
+==================================================
 
 const AdminUser = require("../../models/AdminUser");
 
@@ -2643,8 +2716,9 @@ function findByEmail(email) {
 module.exports = { findByEmail };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\auth\auth.routes.js ==========
+==================================================
+FILE: src\modules\auth\auth.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./auth.controller");
@@ -2655,8 +2729,9 @@ router.post("/login", controller.login);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\auth\auth.service.js ==========
+==================================================
+FILE: src\modules\auth\auth.service.js
+==================================================
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -2694,8 +2769,9 @@ async function login(email, password) {
 module.exports = { login };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\auth\auth.validation.js ==========
+==================================================
+FILE: src\modules\auth\auth.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -2707,8 +2783,9 @@ const loginSchema = z.object({
 module.exports = { loginSchema };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\banner\banner.controller.js ==========
+==================================================
+FILE: src\modules\banner\banner.controller.js
+==================================================
 
 
 const service = require("./banner.service");
@@ -2855,8 +2932,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\banner\banner.repository.js ==========
+==================================================
+FILE: src\modules\banner\banner.repository.js
+==================================================
 
 
 const Banner = require("../../models/Banner");
@@ -2900,8 +2978,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\banner\banner.routes.js ==========
+==================================================
+FILE: src\modules\banner\banner.routes.js
+==================================================
 
 
 const express = require("express");
@@ -2935,8 +3014,9 @@ router.delete("/:id", requireAdmin, controller.deactivate);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\banner\banner.service.js ==========
+==================================================
+FILE: src\modules\banner\banner.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -3005,8 +3085,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\banner\banner.validation.js ==========
+==================================================
+FILE: src\modules\banner\banner.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -3035,8 +3116,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\cart\cart.controller.js ==========
+==================================================
+FILE: src\modules\cart\cart.controller.js
+==================================================
 
 const service = require("./cart.service");
 
@@ -3133,8 +3215,9 @@ module.exports = {
   clearCart,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\cart\cart.repository.js ==========
+==================================================
+FILE: src\modules\cart\cart.repository.js
+==================================================
 
 const Cart = require("../../models/Cart");
 
@@ -3164,8 +3247,9 @@ module.exports = {
   save,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\cart\cart.routes.js ==========
+==================================================
+FILE: src\modules\cart\cart.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./cart.controller");
@@ -3183,8 +3267,9 @@ router.delete("/", controller.clearCart);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\cart\cart.service.js ==========
+==================================================
+FILE: src\modules\cart\cart.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const Product = require("../../models/Product");
@@ -3396,8 +3481,9 @@ module.exports = {
   clearCart,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\categories\categories.controller.js ==========
+==================================================
+FILE: src\modules\categories\categories.controller.js
+==================================================
 
 const service = require("./categories.service");
 const {
@@ -3485,8 +3571,9 @@ async function deactivate(req, res) {
 
 module.exports = { list, getById, create, update, deactivate };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\categories\categories.repository.js ==========
+==================================================
+FILE: src\modules\categories\categories.repository.js
+==================================================
 
 const Category = require("../../models/Category");
 
@@ -3522,8 +3609,9 @@ function deactivate(id) {
 module.exports = { findAll, findById, findBySlug, create, update, deactivate };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\categories\categories.routes.js ==========
+==================================================
+FILE: src\modules\categories\categories.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./categories.controller");
@@ -3539,8 +3627,9 @@ router.delete("/:id", requireAdmin, controller.deactivate);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\categories\categories.service.js ==========
+==================================================
+FILE: src\modules\categories\categories.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./categories.repository");
@@ -3668,8 +3757,9 @@ module.exports = {
   deactivateCategory
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\categories\categories.validation.js ==========
+==================================================
+FILE: src\modules\categories\categories.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -3688,8 +3778,9 @@ module.exports = {
   updateCategorySchema
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.controller.js ==========
+==================================================
+FILE: src\modules\checkout\checkout.controller.js
+==================================================
 
 
 const service = require("./checkout.service");
@@ -3785,8 +3876,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.repository.js ==========
+==================================================
+FILE: src\modules\checkout\checkout.repository.js
+==================================================
 
 
 const Cart = require("../../models/Cart");
@@ -3919,8 +4011,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.routes.js ==========
+==================================================
+FILE: src\modules\checkout\checkout.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./checkout.controller");
@@ -3934,8 +4027,9 @@ router.post("/stripe-session", requireCustomer, controller.createStripeSession);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.service.js ==========
+==================================================
+FILE: src\modules\checkout\checkout.service.js
+==================================================
 
 
 
@@ -3968,8 +4062,9 @@ export async function createStripeCheckoutSession(orderId) {
 }
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.validation.js ==========
+==================================================
+FILE: src\modules\checkout\checkout.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -4001,8 +4096,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\stripe.checkout.service.js ==========
+==================================================
+FILE: src\modules\checkout\stripe.checkout.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./checkout.repository");
@@ -4184,8 +4280,9 @@ async function createStripeCheckout(userId, data) {
 
 module.exports = { createStripeCheckout };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.controller.js ==========
+==================================================
+FILE: src\modules\coupons\coupons.controller.js
+==================================================
 
 const service = require("./coupons.service");
 const {
@@ -4271,8 +4368,9 @@ async function validate(req, res) {
 module.exports = { list, getById, create, update, remove, validate };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.repository.js ==========
+==================================================
+FILE: src\modules\coupons\coupons.repository.js
+==================================================
 
 const Coupon = require("../../models/Coupon");
 
@@ -4307,8 +4405,9 @@ module.exports = { findAll, findById, findByCode, create, update, remove };
 
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.routes.js ==========
+==================================================
+FILE: src\modules\coupons\coupons.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./coupons.controller");
@@ -4326,8 +4425,9 @@ router.delete("/:id", requireAdmin, controller.remove);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.service.js ==========
+==================================================
+FILE: src\modules\coupons\coupons.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./coupons.repository");
@@ -4430,8 +4530,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.validation.js ==========
+==================================================
+FILE: src\modules\coupons\coupons.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -4467,8 +4568,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\currency\currency.controller.js ==========
+==================================================
+FILE: src\modules\currency\currency.controller.js
+==================================================
 
 
 const service = require("./currency.service");
@@ -4551,8 +4653,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\currency\currency.repository.js ==========
+==================================================
+FILE: src\modules\currency\currency.repository.js
+==================================================
 
 
 const CurrencyRate = require("../../models/CurrencyRate");
@@ -4590,8 +4693,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\currency\currency.routes.js ==========
+==================================================
+FILE: src\modules\currency\currency.routes.js
+==================================================
 
 
 const express = require("express");
@@ -4607,8 +4711,9 @@ router.post("/refresh", requireAdmin, controller.refresh);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\currency\currency.service.js ==========
+==================================================
+FILE: src\modules\currency\currency.service.js
+==================================================
 
 
 const repository = require("./currency.repository");
@@ -4829,8 +4934,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\currency\currency.validation.js ==========
+==================================================
+FILE: src\modules\currency\currency.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -4861,8 +4967,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\inventory\inventory.controller.js ==========
+==================================================
+FILE: src\modules\inventory\inventory.controller.js
+==================================================
 
 const service = require("./inventory.service");
 
@@ -4917,8 +5024,9 @@ module.exports = {
   getHistory,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\inventory\inventory.routes.js ==========
+==================================================
+FILE: src\modules\inventory\inventory.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./inventory.controller");
@@ -4937,8 +5045,9 @@ router.get("/history", controller.getHistory);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\inventory\inventory.service.js ==========
+==================================================
+FILE: src\modules\inventory\inventory.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const Product = require("../../models/Product");
@@ -5157,8 +5266,9 @@ module.exports = {
   getHistory,
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\offers\offers.controller.js ==========
+==================================================
+FILE: src\modules\offers\offers.controller.js
+==================================================
 
 const service = require("./offers.service");
 const { createOfferSchema, updateOfferSchema } = require("./offers.validation");
@@ -5223,8 +5333,9 @@ async function remove(req, res) {
 module.exports = { list, getById, create, update, remove };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\offers\offers.repository.js ==========
+==================================================
+FILE: src\modules\offers\offers.repository.js
+==================================================
 
 const Offer = require("../../models/Offer");
 
@@ -5266,8 +5377,9 @@ module.exports = {
 
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\offers\offers.routes.js ==========
+==================================================
+FILE: src\modules\offers\offers.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./offers.controller");
@@ -5284,8 +5396,9 @@ router.delete("/:id", requireAdmin, controller.remove);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\offers\offers.service.js ==========
+==================================================
+FILE: src\modules\offers\offers.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./offers.repository");
@@ -5340,8 +5453,9 @@ async function deleteOffer(id) {
 module.exports = { listOffers, getOffer, createOffer, updateOffer, deleteOffer };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\offers\offers.validation.js ==========
+==================================================
+FILE: src\modules\offers\offers.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -5367,8 +5481,9 @@ const updateOfferSchema = z.object({
 module.exports = { createOfferSchema, updateOfferSchema };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.controller.js ==========
+==================================================
+FILE: src\modules\orders\orders.controller.js
+==================================================
 
 const service = require("./orders.service");
 const {
@@ -5488,8 +5603,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.repository.js ==========
+==================================================
+FILE: src\modules\orders\orders.repository.js
+==================================================
 
 
 const Order = require("../../models/Order");
@@ -5530,8 +5646,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.routes.js ==========
+==================================================
+FILE: src\modules\orders\orders.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./orders.controller");
@@ -5555,8 +5672,9 @@ router.patch("/:id", requireAdmin, controller.update);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.service.js ==========
+==================================================
+FILE: src\modules\orders\orders.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -6039,8 +6157,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.validation.js ==========
+==================================================
+FILE: src\modules\orders\orders.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -6093,8 +6212,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-settings\payment.settings.controller.js ==========
+==================================================
+FILE: src\modules\payment-settings\payment.settings.controller.js
+==================================================
 
 
 const service = require("./payment.settings.service");
@@ -6165,8 +6285,9 @@ module.exports = {
   update
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-settings\payment.settings.repository.js ==========
+==================================================
+FILE: src\modules\payment-settings\payment.settings.repository.js
+==================================================
 
 
 const PaymentSetting = require("../../models/PaymentSettings");
@@ -6193,8 +6314,9 @@ module.exports = {
   updateSettings
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-settings\payment.settings.routes.js ==========
+==================================================
+FILE: src\modules\payment-settings\payment.settings.routes.js
+==================================================
 
 
 const express = require("express");
@@ -6210,8 +6332,9 @@ router.put("/", requireAdmin, controller.update);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-settings\payment.settings.service.js ==========
+==================================================
+FILE: src\modules\payment-settings\payment.settings.service.js
+==================================================
 
 
 const crypto = require("crypto");
@@ -6418,8 +6541,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-settings\payment.settings.validation.js ==========
+==================================================
+FILE: src\modules\payment-settings\payment.settings.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -6453,8 +6577,9 @@ module.exports = {
   updatePaymentSettingsSchema
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\payment.transaction.routes.js ==========
+==================================================
+FILE: src\modules\payment-transaction\payment.transaction.routes.js
+==================================================
 
 
 const express = require("express");
@@ -6473,8 +6598,9 @@ router.get("/:id", requireAdmin, controller.getById);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\payment.transactions.controller.js ==========
+==================================================
+FILE: src\modules\payment-transaction\payment.transactions.controller.js
+==================================================
 
 
 const service = require("./payment.transactions.service");
@@ -6604,8 +6730,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\payment.transactions.repository.js ==========
+==================================================
+FILE: src\modules\payment-transaction\payment.transactions.repository.js
+==================================================
 
 
 const PaymentTransaction = require("../../models/PaymentTransaction");
@@ -6669,8 +6796,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\payment.transactions.service.js ==========
+==================================================
+FILE: src\modules\payment-transaction\payment.transactions.service.js
+==================================================
 
 
 const crypto = require("crypto");
@@ -7194,8 +7322,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\payment.transactions.validation.js ==========
+==================================================
+FILE: src\modules\payment-transaction\payment.transactions.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -7228,8 +7357,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\stripe.client.js ==========
+==================================================
+FILE: src\modules\payment-transaction\stripe.client.js
+==================================================
 
 
 const Stripe = require("stripe");
@@ -7280,8 +7410,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\stripe.webhook.controller.js ==========
+==================================================
+FILE: src\modules\payment-transaction\stripe.webhook.controller.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -7547,8 +7678,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\stripe.webhook.routes.js ==========
+==================================================
+FILE: src\modules\payment-transaction\stripe.webhook.routes.js
+==================================================
 
 const express = require("express");
 const controller = require("./stripe.webhook.controller");
@@ -7559,8 +7691,9 @@ router.post("/", controller.handleWebhook);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.controller.js ==========
+==================================================
+FILE: src\modules\products\products.controller.js
+==================================================
 
 
 const service = require("./products.service");
@@ -7729,8 +7862,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.repository.js ==========
+==================================================
+FILE: src\modules\products\products.repository.js
+==================================================
 
 const mongoose = require("mongoose");
 const Product = require("../../models/Product");
@@ -7850,8 +7984,9 @@ module.exports = {
   deleteProduct
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.routes.js ==========
+==================================================
+FILE: src\modules\products\products.routes.js
+==================================================
 
 
 const express = require("express");
@@ -7880,8 +8015,9 @@ router.delete("/:id", requireAdmin, controller.deactivate);
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.service.js ==========
+==================================================
+FILE: src\modules\products\products.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -8140,9 +8276,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.validation.js ==========
-
+==================================================
+FILE: src\modules\products\products.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -8173,6 +8309,7 @@ const createProductSchema = z.object({
   subcategoryIds: z.array(z.string()).optional().default([]),
   offerId: z.string().nullable().optional(),
   isActive: z.boolean().default(true),
+  isBestSeller: z.boolean().default(false),
   details: z.record(z.string(), z.unknown()).optional().default({}),
   variants: z.array(productVariantSchema).min(1)
 });
@@ -8181,9 +8318,9 @@ module.exports = {
   createProductSchema
 };
 
-
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\reviews\reviews.controller.js ==========
+==================================================
+FILE: src\modules\reviews\reviews.controller.js
+==================================================
 
 const service = require("./reviews.service");
 
@@ -8378,8 +8515,9 @@ module.exports = {
   remove
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\reviews\reviews.repository.js ==========
+==================================================
+FILE: src\modules\reviews\reviews.repository.js
+==================================================
 
 const ProductReview = require("../../models/ProductReview");
 
@@ -8430,8 +8568,9 @@ module.exports = {
   remove
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\reviews\reviews.routes.js ==========
+==================================================
+FILE: src\modules\reviews\reviews.routes.js
+==================================================
 
 const express = require("express");
 const multer = require("multer");
@@ -8582,8 +8721,9 @@ router.post(
 
 module.exports = router;
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\reviews\reviews.service.js ==========
+==================================================
+FILE: src\modules\reviews\reviews.service.js
+==================================================
 
 const mongoose = require("mongoose");
 const repository = require("./reviews.repository");
@@ -8877,8 +9017,9 @@ module.exports = {
   getCustomerReviews
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\reviews\reviews.validation.js ==========
+==================================================
+FILE: src\modules\reviews\reviews.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -8899,8 +9040,9 @@ module.exports = {
   updateReviewSchema
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\settings\settings.controller.js ==========
+==================================================
+FILE: src\modules\settings\settings.controller.js
+==================================================
 
 
 const service = require("./settings.service");
@@ -9046,8 +9188,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\settings\settings.repository.js ==========
+==================================================
+FILE: src\modules\settings\settings.repository.js
+==================================================
 
 
 const SiteSetting = require("../../models/SiteSetting");
@@ -9097,8 +9240,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\settings\settings.routes.js ==========
+==================================================
+FILE: src\modules\settings\settings.routes.js
+==================================================
 
 
 const express = require("express");
@@ -9125,8 +9269,9 @@ router.delete("/:key", requireAdmin, controller.remove);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\settings\settings.service.js ==========
+==================================================
+FILE: src\modules\settings\settings.service.js
+==================================================
 
 
 const repository = require("./settings.repository");
@@ -9244,8 +9389,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\settings\settings.validation.js ==========
+==================================================
+FILE: src\modules\settings\settings.validation.js
+==================================================
 
 const { z } = require("zod");
 
@@ -9270,8 +9416,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\shipping\shipping.controller.js ==========
+==================================================
+FILE: src\modules\shipping\shipping.controller.js
+==================================================
 
 
 const service = require("./shipping.service");
@@ -9424,8 +9571,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\shipping\shipping.repository.js ==========
+==================================================
+FILE: src\modules\shipping\shipping.repository.js
+==================================================
 
 
 const ShippingRate = require("../../models/ShippingRate");
@@ -9490,8 +9638,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\shipping\shipping.routes.js ==========
+==================================================
+FILE: src\modules\shipping\shipping.routes.js
+==================================================
 
 
 const express = require("express");
@@ -9514,8 +9663,9 @@ router.delete("/:id", requireAdmin, controller.remove);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\shipping\shipping.service.js ==========
+==================================================
+FILE: src\modules\shipping\shipping.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -9822,8 +9972,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\shipping\shipping.validation.js ==========
+==================================================
+FILE: src\modules\shipping\shipping.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -9889,8 +10040,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\users\users.controller.js ==========
+==================================================
+FILE: src\modules\users\users.controller.js
+==================================================
 
 
 const service = require("./users.service");
@@ -10035,8 +10187,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\users\users.repository.js ==========
+==================================================
+FILE: src\modules\users\users.repository.js
+==================================================
 
 const User = require("../../models/User");
 
@@ -10083,8 +10236,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\users\users.routes.js ==========
+==================================================
+FILE: src\modules\users\users.routes.js
+==================================================
 
 
 const express = require("express");
@@ -10109,8 +10263,9 @@ router.patch("/:id/status", requireAdmin, controller.updateStatus);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\users\users.service.js ==========
+==================================================
+FILE: src\modules\users\users.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -10413,8 +10568,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\users\users.validation.js ==========
+==================================================
+FILE: src\modules\users\users.validation.js
+==================================================
 
 
 const { z } = require("zod");
@@ -10464,8 +10620,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\wishlist\wishlist.controller.js ==========
+==================================================
+FILE: src\modules\wishlist\wishlist.controller.js
+==================================================
 
 
 const service = require("./wishlist.service");
@@ -10524,8 +10681,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\wishlist\wishlist.repository.js ==========
+==================================================
+FILE: src\modules\wishlist\wishlist.repository.js
+==================================================
 
 
 const Wishlist = require("../../models/Wishlist");
@@ -10570,8 +10728,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\wishlist\wishlist.routes.js ==========
+==================================================
+FILE: src\modules\wishlist\wishlist.routes.js
+==================================================
 
 
 const express = require("express");
@@ -10589,8 +10748,9 @@ router.delete("/:id", controller.removeFromWishlist);
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\modules\wishlist\wishlist.service.js ==========
+==================================================
+FILE: src\modules\wishlist\wishlist.service.js
+==================================================
 
 
 const mongoose = require("mongoose");
@@ -10678,8 +10838,9 @@ module.exports = {
 };
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\routes\api.js ==========
+==================================================
+FILE: src\routes\api.js
+==================================================
 
 const express = require("express");
 const bcrypt = require("bcryptjs");
@@ -11141,38 +11302,9 @@ router.get("/admin/page-visits", requireAdmin, async (req, res) => {
 module.exports = router;
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\server.js ==========
-
-
-require("dotenv").config();
-require("./models");
-
-const app = require("./app");
-const connectDB = require("./config/db");
-
-const PORT = process.env.PORT || 5000;
-
-async function startServer() {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    throw new Error("JWT_SECRET must be at least 32 characters");
-  }
-
-  await connectDB();
-
-  app.listen(PORT, () => {
-    console.log(`ADYA server running on port ${PORT}`);
-  });
-}
-
-startServer().catch((error) => {
-  console.error("Server startup failed:", error.message);
-  process.exit(1);
-});
-
-
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\services\cloudinary.service.js ==========
+==================================================
+FILE: src\services\cloudinary.service.js
+==================================================
 
 const cloudinary = require("../config/cloudinary");
 const { Readable } = require("stream");
@@ -11261,16 +11393,18 @@ module.exports = {
   uploadSiteImage
 };
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\services\store.service.js ==========
+==================================================
+FILE: src\services\store.service.js
+==================================================
 
 export async function getProductsPage(params = {}) {
   const response = await api.get("/products", { params });
   return response.data;
 }
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\utils\createAdmin.js ==========
+==================================================
+FILE: src\utils\createAdmin.js
+==================================================
 
 require("dotenv").config();
 
@@ -11314,8 +11448,9 @@ main()
   .finally(() => mongoose.disconnect());
 
 
-
-========== FILE: D:\IDEs\e-commerce\estee\backend\src\utils\uploadImage.js ==========
+==================================================
+FILE: src\utils\uploadImage.js
+==================================================
 
 
 const cloudinary = require("../config/cloudinary");
