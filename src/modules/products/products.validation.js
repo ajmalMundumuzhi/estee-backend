@@ -19,19 +19,36 @@ const productVariantSchema = z.object({
   isActive: z.boolean().default(true)
 });
 
-const createProductSchema = z.object({
+const productSchema = z.object({
   name: z.string().trim().min(1),
   slug: z.string().trim().optional(),
-  description: z.string().optional().default(""),
+  description: z.string().optional(),
   categoryId: z.string().nullable().optional(),
-  subcategoryIds: z.array(z.string()).optional().default([]),
+  subcategoryIds: z.array(z.string()).optional(),
   offerId: z.string().nullable().optional(),
-  isActive: z.boolean().default(true),
-  isBestSeller: z.boolean().default(false),
-  details: z.record(z.string(), z.unknown()).optional().default({}),
+  isActive: z.boolean().optional(),
+  isBestSeller: z.boolean().optional(),
+  isNewArrival: z.boolean().optional(),
+  isOnSale: z.boolean().optional(),
+  isSoldOut: z.boolean().optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
   variants: z.array(productVariantSchema).min(1)
 });
 
+const createProductSchema = productSchema.extend({
+  description: z.string().default(""),
+  subcategoryIds: z.array(z.string()).default([]),
+  isActive: z.boolean().default(true),
+  isBestSeller: z.boolean().default(false),
+  isNewArrival: z.boolean().default(true),
+  isOnSale: z.boolean().default(false),
+  isSoldOut: z.boolean().default(false),
+  details: z.record(z.string(), z.unknown()).default({})
+});
+
+const updateProductSchema = productSchema.partial();
+
 module.exports = {
-  createProductSchema
+  createProductSchema,
+  updateProductSchema
 };

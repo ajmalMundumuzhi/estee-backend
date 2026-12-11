@@ -1,7 +1,14 @@
-﻿
-const service = require("./products.service");
-const { createProductSchema } = require("./products.validation");
+﻿const service = require("./products.service");
+const {
+  createProductSchema,
+  updateProductSchema
+} = require("./products.validation");
 const cloudinaryService = require("../../services/cloudinary.service");
+const { attachProductStatus } = require("./products.status");
+
+function formatProduct(product) {
+  return attachProductStatus(product, product.variants || []);
+}
 
 function sendError(res, error) {
   console.error("PRODUCT API ERROR:", error);
@@ -42,7 +49,8 @@ async function list(req, res) {
 
     return res.json({
       success: true,
-      ...result
+      ...result,
+      products: result.products.map(formatProduct)
     });
   } catch (error) {
     return sendError(res, error);
@@ -62,7 +70,7 @@ async function getById(req, res) {
 
     return res.json({
       success: true,
-      product
+      product: formatProduct(product)
     });
   } catch (error) {
     return sendError(res, error);
@@ -77,7 +85,7 @@ async function create(req, res) {
     return res.status(201).json({
       success: true,
       message: "Product created successfully",
-      product
+      product: formatProduct(product)
     });
   } catch (error) {
     return sendError(res, error);
@@ -86,7 +94,7 @@ async function create(req, res) {
 
 async function update(req, res) {
   try {
-    const data = createProductSchema.partial().parse(req.body);
+    const data = updateProductSchema.parse(req.body);
     const product = await service.update(req.params.id, data);
 
     if (!product) {
@@ -99,7 +107,7 @@ async function update(req, res) {
     return res.json({
       success: true,
       message: "Product updated successfully",
-      product
+      product: formatProduct(product)
     });
   } catch (error) {
     return sendError(res, error);
@@ -137,7 +145,7 @@ async function uploadProductImage(req, res) {
     }
 
     const results = await Promise.all(
-      req.files.map((file) =>
+      req.files.map(file =>
         cloudinaryService.uploadImage(file.buffer)
       )
     );
@@ -145,7 +153,7 @@ async function uploadProductImage(req, res) {
     return res.status(200).json({
       success: true,
       message: "Product images uploaded successfully",
-      images: results.map((result) => ({
+      images: results.map(result => ({
         imageUrl: result.secure_url,
         publicId: result.public_id
       }))

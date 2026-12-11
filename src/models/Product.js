@@ -39,6 +39,20 @@ const productSchema = new mongoose.Schema({
     default: false,
     index: true
   },
+  isNewArrival: {
+    type: Boolean,
+    default: true,
+    index: true
+  },
+  isOnSale: {
+    type: Boolean,
+    default: false,
+    index: true
+  },
+  isSoldOut: {
+    type: Boolean,
+    default: false
+  },
   details: {
     type: mongoose.Schema.Types.Mixed,
     default: {}
