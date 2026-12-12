@@ -1,8 +1,11 @@
-﻿
-const ShippingRate = require("../../models/ShippingRate");
+﻿const ShippingRate = require("../../models/ShippingRate");
 
 async function findAll() {
   return ShippingRate.find().sort({ country: 1 });
+}
+
+async function count() {
+  return ShippingRate.countDocuments();
 }
 
 async function findActiveCountries() {
@@ -41,6 +44,23 @@ async function update(id, data) {
   );
 }
 
+// Keeps every secondary country that uses the same currency on one rate
+async function syncCurrencyRate(currency, exchangeRate, excludeId) {
+  return ShippingRate.updateMany(
+    {
+      currency: String(currency).toUpperCase(),
+      _id: { $ne: excludeId },
+      isPrimary: { $ne: true }
+    },
+    {
+      $set: {
+        exchangeRate,
+        rateUpdatedAt: new Date()
+      }
+    }
+  );
+}
+
 async function remove(id) {
   return ShippingRate.findByIdAndDelete(id);
 }
@@ -51,11 +71,13 @@ function escapeRegex(value) {
 
 module.exports = {
   findAll,
+  count,
   findActiveCountries,
   findById,
   findByCountryCode,
   findByCountry,
   create,
   update,
+  syncCurrencyRate,
   remove
 };

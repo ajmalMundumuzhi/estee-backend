@@ -440,16 +440,6 @@ async function buildCartPricing({
       session
     );
 
-  if (
-    normalizeCurrency(
-      countryConfig.currency
-    ) !== selectedCurrency
-  ) {
-    throw makeError(
-      "Selected currency does not match the delivery country"
-    );
-  }
-
   const currencyData =
     await getCurrencyRates(
       selectedCurrency

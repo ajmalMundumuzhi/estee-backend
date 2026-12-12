@@ -1,5 +1,4 @@
-﻿
-const { z } = require("zod");
+﻿const { z } = require("zod");
 
 const weightSlabSchema = z.object({
   label: z.string().trim().min(1).max(80),
@@ -40,12 +39,24 @@ const cityOverrideSchema = z.object({
   isActive: z.boolean().default(true)
 });
 
+// Empty string / null means "not provided"
+const exchangeRateSchema = z.preprocess(
+  value =>
+    value === "" || value === null ? undefined : value,
+  z.coerce
+    .number()
+    .refine(Number.isFinite, "Exchange rate must be a valid number")
+    .positive("Exchange rate must be greater than zero")
+    .optional()
+);
+
 const createShippingRateSchema = z.object({
   country: z.string().trim().min(2).max(100),
   countryCode: z.string().trim().length(2).transform(value => value.toUpperCase()),
   currency: z.string().trim().length(3).transform(value => value.toUpperCase()),
   locale: z.string().trim().min(2).max(20),
   flag: z.string().trim().max(20).optional().default(""),
+  exchangeRate: exchangeRateSchema,
   weightSlabs: weightSlabsSchema,
   cityOverrides: z.array(cityOverrideSchema).default([]),
   isActive: z.boolean().default(true)

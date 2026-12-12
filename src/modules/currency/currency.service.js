@@ -1,11 +1,9 @@
-const repository = require("./currency.repository");
+const shippingService = require("../shipping/shipping.service");
 
-const BASE_CURRENCY = "AUD";
-const API_URL = "https://api.frankfurter.dev/v2/rates";
-const REFRESH_INTERVAL = 24 * 60 * 60 * 1000;
-const MAX_CACHE_AGE = 48 * 60 * 60 * 1000;
-
-const refreshPromises = new Map();
+const {
+  normalizeCurrency,
+  convertMoney
+} = require("../../utils/money");
 
 function createError(message, statusCode = 400) {
   return Object.assign(new Error(message), {
@@ -13,236 +11,103 @@ function createError(message, statusCode = 400) {
   });
 }
 
-function normalizeCurrency(currency) {
-  const normalized = String(currency || BASE_CURRENCY)
-    .trim()
-    .toUpperCase();
+async function getRates() {
+  const countries = await shippingService.listAll();
 
-  if (!/^[A-Z]{3}$/.test(normalized)) {
-    throw createError("Invalid currency code");
-  }
-
-  return normalized;
-}
-
-async function getSupportedCurrencies() {
-  return repository.findConfiguredCurrencies();
-}
-
-async function validateCurrency(currency) {
-  const normalized = normalizeCurrency(currency);
-  const currencies = await getSupportedCurrencies();
-
-  if (!currencies.includes(normalized)) {
-    throw createError("Unsupported currency");
-  }
-
-  return normalized;
-}
-
-function hasRate(data, currency) {
-  const rate = Number(data?.rates?.[currency]);
-
-  return Number.isFinite(rate) && rate > 0;
-}
-
-function hasRequiredRates(data, currencies) {
-  return currencies.every(currency =>
-    hasRate(data, currency)
+  const primary = countries.find(
+    country => country.isPrimary
   );
-}
 
-function isCacheFresh(data) {
-  if (!data?.fetchedAt) return false;
-
-  return (
-    Date.now() - new Date(data.fetchedAt).getTime()
-    < REFRESH_INTERVAL
-  );
-}
-
-function isCacheUsable(data) {
-  if (!data?.fetchedAt) return false;
-
-  return (
-    Date.now() - new Date(data.fetchedAt).getTime()
-    <= MAX_CACHE_AGE
-  );
-}
-
-function normalizeRates(response, currencies) {
-  const rates = {
-    [BASE_CURRENCY]: 1
-  };
-
-  if (Array.isArray(response)) {
-    for (const item of response) {
-      const rate = Number(item.rate);
-
-      if (
-        item.base === BASE_CURRENCY &&
-        currencies.includes(item.quote) &&
-        Number.isFinite(rate) &&
-        rate > 0
-      ) {
-        rates[item.quote] = rate;
-      }
-    }
-  } else if (response?.rates) {
-    for (const currency of currencies) {
-      const rate = Number(response.rates[currency]);
-
-      if (Number.isFinite(rate) && rate > 0) {
-        rates[currency] = rate;
-      }
-    }
-  }
-
-  const rateDate = Array.isArray(response)
-    ? response[0]?.date
-    : response?.date;
-
-  if (!rateDate) {
+  if (!primary) {
     throw createError(
-      "Invalid exchange rate date",
-      502
-    );
-  }
-
-  return {
-    rates,
-    rateDate
-  };
-}
-
-async function fetchLatestRates(currencies) {
-  const quoteCurrencies = currencies.filter(
-    currency => currency !== BASE_CURRENCY
-  );
-
-  if (!quoteCurrencies.length) {
-    return {
-      rates: {
-        [BASE_CURRENCY]: 1
-      },
-      rateDate: new Date().toISOString().slice(0, 10)
-    };
-  }
-
-  const url = new URL(API_URL);
-
-  url.searchParams.set("base", BASE_CURRENCY);
-  url.searchParams.set(
-    "quotes",
-    quoteCurrencies.join(",")
-  );
-
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(15000)
-  });
-
-  if (!response.ok) {
-    throw createError(
-      `Currency provider returned ${response.status}`,
-      502
-    );
-  }
-
-  const data = await response.json();
-
-  return normalizeRates(data, currencies);
-}
-
-async function refreshRates(currencies = null) {
-  const supportedCurrencies =
-    currencies || await getSupportedCurrencies();
-
-  const key = [...supportedCurrencies]
-    .sort()
-    .join(",");
-
-  if (refreshPromises.has(key)) {
-    return refreshPromises.get(key);
-  }
-
-  const promise = (async () => {
-    const latest = await fetchLatestRates(
-      supportedCurrencies
-    );
-
-    if (
-      !hasRequiredRates(
-        latest,
-        supportedCurrencies
-      )
-    ) {
-      const missing = supportedCurrencies.filter(
-        currency => !hasRate(latest, currency)
-      );
-
-      throw createError(
-        `Exchange rates unavailable for: ${missing.join(", ")}`,
-        502
-      );
-    }
-
-    return repository.saveRates(latest);
-  })();
-
-  refreshPromises.set(key, promise);
-
-  try {
-    return await promise;
-  } finally {
-    refreshPromises.delete(key);
-  }
-}
-
-async function getRates(forceRefresh = false) {
-  const currencies = await getSupportedCurrencies();
-  const cached = await repository.findRates();
-
-  if (
-    !forceRefresh &&
-    isCacheFresh(cached) &&
-    hasRequiredRates(cached, currencies)
-  ) {
-    return {
-      ...cached,
-      isStale: false
-    };
-  }
-
-  try {
-    const updated = await refreshRates(currencies);
-
-    return {
-      ...updated,
-      isStale: false
-    };
-  } catch (error) {
-    if (
-      isCacheUsable(cached) &&
-      hasRequiredRates(cached, currencies)
-    ) {
-      return {
-        ...cached,
-        isStale: true
-      };
-    }
-
-    throw createError(
-      "Exchange rates are unavailable. Please try again later.",
+      "Primary currency has not been configured",
       503
     );
   }
+
+  const baseCurrency = normalizeCurrency(
+    primary.currency
+  );
+
+  const rates = {
+    [baseCurrency]: 1
+  };
+
+  let latestUpdate = new Date(
+    primary.rateUpdatedAt ||
+    primary.updatedAt ||
+    primary.createdAt ||
+    Date.now()
+  ).getTime();
+
+  if (!Number.isFinite(latestUpdate)) {
+    latestUpdate = Date.now();
+  }
+
+  for (const country of countries) {
+    if (country.isActive === false) {
+      continue;
+    }
+
+    const currency = normalizeCurrency(
+      country.currency
+    );
+
+    if (currency === baseCurrency) {
+      continue;
+    }
+
+    const rate = Number(country.exchangeRate);
+
+    if (!Number.isFinite(rate) || rate <= 0) {
+      continue;
+    }
+
+    if (
+      rates[currency] !== undefined &&
+      rates[currency] !== rate
+    ) {
+      throw createError(
+        `Conflicting exchange rates configured for ${currency}`,
+        503
+      );
+    }
+
+    rates[currency] = rate;
+
+    const updatedAt = new Date(
+      country.rateUpdatedAt ||
+      country.updatedAt ||
+      country.createdAt ||
+      Date.now()
+    ).getTime();
+
+    if (Number.isFinite(updatedAt)) {
+      latestUpdate = Math.max(
+        latestUpdate,
+        updatedAt
+      );
+    }
+  }
+
+  const fetchedAt = new Date(
+    latestUpdate
+  ).toISOString();
+
+  return {
+    baseCurrency,
+    rates,
+    rateDate: fetchedAt.slice(0, 10),
+    fetchedAt,
+    isStale: false,
+    source: "manual"
+  };
 }
 
-async function getCurrencyRates(currency) {
-  const selectedCurrency =
-    await validateCurrency(currency);
-
-  const data = await getRates();
+function resolveCurrency(data, currency) {
+  const selectedCurrency = normalizeCurrency(
+    currency || data.baseCurrency
+  );
 
   const exchangeRate = Number(
     data.rates[selectedCurrency]
@@ -253,19 +118,38 @@ async function getCurrencyRates(currency) {
     exchangeRate <= 0
   ) {
     throw createError(
-      "Exchange rate unavailable",
+      `Exchange rate unavailable for ${selectedCurrency}`,
       503
     );
   }
 
   return {
-    baseCurrency: BASE_CURRENCY,
     selectedCurrency,
-    exchangeRate,
-    rates: data.rates,
-    rateDate: data.rateDate,
-    fetchedAt: data.fetchedAt,
-    isStale: data.isStale || false
+    exchangeRate
+  };
+}
+
+async function getSupportedCurrencies() {
+  const data = await getRates();
+
+  return Object.keys(data.rates);
+}
+
+async function validateCurrency(currency) {
+  const data = await getRates();
+
+  return resolveCurrency(
+    data,
+    currency
+  ).selectedCurrency;
+}
+
+async function getCurrencyRates(currency) {
+  const data = await getRates();
+
+  return {
+    ...data,
+    ...resolveCurrency(data, currency)
   };
 }
 
@@ -274,49 +158,54 @@ async function convertAmount(
   currency,
   rateSnapshot = null
 ) {
-  const selectedCurrency =
-    await validateCurrency(currency);
-
-  if (!Number.isFinite(amount) || amount < 0) {
+  if (
+    !Number.isFinite(amount) ||
+    amount < 0
+  ) {
     throw createError("Invalid amount");
   }
 
-  const rates = rateSnapshot || await getRates();
+  const data = rateSnapshot || await getRates();
 
-  const exchangeRate = Number(
-    rates.rates[selectedCurrency]
+  const baseCurrency = normalizeCurrency(
+    data.baseCurrency
   );
 
-  if (
-    !Number.isFinite(exchangeRate) ||
-    exchangeRate <= 0
-  ) {
-    throw createError(
-      "Exchange rate unavailable",
-      503
-    );
-  }
+  const {
+    selectedCurrency,
+    exchangeRate
+  } = resolveCurrency(data, currency);
 
   return {
     baseAmount: amount,
-    baseCurrency: BASE_CURRENCY,
-    convertedAmount: Number(
-      (amount * exchangeRate).toFixed(2)
+    baseCurrency,
+
+    convertedAmount: convertMoney(
+      amount,
+      exchangeRate,
+      selectedCurrency
     ),
+
     currency: selectedCurrency,
     exchangeRate,
-    rateDate: rates.rateDate,
-    fetchedAt: rates.fetchedAt,
-    isStale: rates.isStale || false
+    rateDate: data.rateDate,
+    fetchedAt: data.fetchedAt,
+    isStale: data.isStale ?? false
   };
 }
 
 async function refreshCurrencyRates() {
-  return refreshRates();
+  return getRates();
+}
+
+async function getBaseCurrency() {
+  const data = await getRates();
+
+  return data.baseCurrency;
 }
 
 module.exports = {
-  BASE_CURRENCY,
+  getBaseCurrency,
   getSupportedCurrencies,
   validateCurrency,
   getRates,

@@ -1,4 +1,3 @@
-
 const service = require("./currency.service");
 const {
   currencyQuerySchema,
@@ -19,11 +18,22 @@ function handleError(res, error) {
   });
 }
 
+// Rates are set manually by the admin, so they must never be cached
+function noCache(res) {
+  res.set({
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    Pragma: "no-cache",
+    Expires: "0"
+  });
+}
+
 async function getRates(req, res) {
   try {
     const { currency } = currencyQuerySchema.parse(req.query);
 
     const data = await service.getCurrencyRates(currency);
+
+    noCache(res);
 
     return res.json({
       success: true,
@@ -44,6 +54,8 @@ async function convert(req, res) {
       currency
     );
 
+    noCache(res);
+
     return res.json({
       success: true,
       data
@@ -57,11 +69,13 @@ async function refresh(req, res) {
   try {
     const data = await service.refreshCurrencyRates();
 
+    noCache(res);
+
     return res.json({
       success: true,
-      message: "Currency rates refreshed successfully",
+      message: "Currency rates reloaded from the saved country settings",
       data: {
-        baseCurrency: "AUD",
+        baseCurrency: data.baseCurrency,
         rates: data.rates,
         rateDate: data.rateDate,
         fetchedAt: data.fetchedAt

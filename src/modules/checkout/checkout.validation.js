@@ -1,16 +1,22 @@
 const { z } = require("zod");
+
 const {
   currencyCodeSchema
 } = require("../currency/currency.validation");
 
+const addressIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9a-fA-F]{24}$/, "Invalid address ID");
+
 const checkoutPreviewSchema = z.object({
-  addressId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-  currency: currencyCodeSchema.default("AUD")
+  addressId: addressIdSchema,
+  currency: currencyCodeSchema
 }).strict();
 
 const createCheckoutSchema = z.object({
-  addressId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-  currency: currencyCodeSchema.default("AUD"),
+  addressId: addressIdSchema,
+  currency: currencyCodeSchema,
   paymentMethod: z.enum(["stripe", "cod"])
 }).strict();
 

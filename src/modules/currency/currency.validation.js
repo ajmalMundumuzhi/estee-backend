@@ -7,7 +7,8 @@ const currencyCodeSchema = z
   .regex(/^[A-Z]{3}$/, "Invalid currency code");
 
 const currencyQuerySchema = z.object({
-  currency: currencyCodeSchema.default("AUD")
+  currency: currencyCodeSchema.optional(),
+  _: z.coerce.number().optional()
 }).strict();
 
 const conversionQuerySchema = z.object({

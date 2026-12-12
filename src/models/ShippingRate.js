@@ -1,5 +1,4 @@
-﻿
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 
 const weightSlabSchema = new mongoose.Schema(
   {
@@ -83,6 +82,34 @@ const shippingRateSchema = new mongoose.Schema(
       trim: true,
       default: ""
     },
+
+    // True only for the first country ever added.
+    // Its currency is the store's primary currency.
+    isPrimary: {
+      type: Boolean,
+      default: false
+    },
+
+    // Manual conversion rate: 1 unit of the PRIMARY currency
+    // equals `exchangeRate` units of this country's currency.
+    // The primary country always has a rate of 1.
+    exchangeRate: {
+      type: Number,
+      default: null,
+      validate: {
+        validator: value =>
+          value === null ||
+          value === undefined ||
+          (Number.isFinite(value) && value > 0),
+        message: "Exchange rate must be greater than zero"
+      }
+    },
+
+    rateUpdatedAt: {
+      type: Date,
+      default: null
+    },
+
     weightSlabs: {
       type: [weightSlabSchema],
       required: true,

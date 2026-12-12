@@ -1,7 +1,7 @@
-﻿
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 const repository = require("./shipping.repository");
 const ProductVariant = require("../../models/ProductVariant");
+const { BASE_CURRENCY } = require("../../utils/money");
 
 function createError(message, statusCode = 400) {
   const error = new Error(message);
@@ -11,6 +11,12 @@ function createError(message, statusCode = 400) {
 
 function normalize(value) {
   return String(value || "").trim().toLowerCase();
+}
+
+function toRate(value) {
+  const number = Number(value);
+
+  return Number.isFinite(number) && number > 0 ? number : null;
 }
 
 function validateSlabs(slabs) {
@@ -51,8 +57,54 @@ function validateSlabs(slabs) {
   return sorted;
 }
 
+/**
+ * The primary country is the first one ever added.
+ * Newly created primaries are flagged; for older data without the
+ * flag, the oldest country is treated as primary.
+ */
+async function loadWithPrimary() {
+  const countries = await repository.findAll();
+
+  if (!countries.length) {
+    return { countries, primary: null };
+  }
+
+  const flagged = countries.find(country => country.isPrimary);
+
+  const primary =
+    flagged ||
+    [...countries].sort(
+      (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+    )[0];
+
+  return { countries, primary };
+}
+
+function assertBaseCurrency(currency) {
+  if (currency !== BASE_CURRENCY) {
+    throw createError(
+      `The primary currency must be ${BASE_CURRENCY}. ` +
+      `The first country you add sets the store's primary currency, ` +
+      `so add a country that uses ${BASE_CURRENCY} first.`
+    );
+  }
+}
+
 async function listAll() {
-  return repository.findAll();
+  const { countries, primary } = await loadWithPrimary();
+
+  return countries.map(country => {
+    const isPrimary =
+      Boolean(primary) &&
+      String(country._id) === String(primary._id);
+
+    return {
+      ...country.toObject(),
+      isPrimary,
+      exchangeRate: isPrimary ? 1 : toRate(country.exchangeRate),
+      primaryCurrency: primary ? primary.currency : null
+    };
+  });
 }
 
 async function listActiveCountries() {
@@ -74,6 +126,43 @@ async function createCountry(data) {
 
   if (existing) {
     throw createError("A country with this country code already exists", 409);
+  }
+
+  const { countries, primary } = await loadWithPrimary();
+
+  const currency = data.currency.toUpperCase();
+
+  let isPrimary = false;
+  let exchangeRate;
+
+  if (!primary) {
+    // First country: defines the primary currency
+    assertBaseCurrency(currency);
+    isPrimary = true;
+    exchangeRate = 1;
+  } else if (currency === primary.currency.toUpperCase()) {
+    exchangeRate = 1;
+  } else {
+    exchangeRate = toRate(data.exchangeRate);
+
+    if (exchangeRate === null) {
+      // Reuse the rate of another country with the same currency
+      const sameCurrency = countries.find(
+        country =>
+          country.currency === currency &&
+          toRate(country.exchangeRate) !== null
+      );
+
+      if (sameCurrency) {
+        exchangeRate = sameCurrency.exchangeRate;
+      }
+    }
+
+    if (exchangeRate === null) {
+      throw createError(
+        `Enter the exchange rate: how many ${currency} equal 1 ${primary.currency}`
+      );
+    }
   }
 
   const weightSlabs = validateSlabs(data.weightSlabs);
@@ -100,18 +189,28 @@ async function createCountry(data) {
     };
   });
 
-  return repository.create({
+  const created = await repository.create({
     ...data,
     country: data.country.trim(),
     countryCode: data.countryCode.toUpperCase(),
-    currency: data.currency.toUpperCase(),
+    currency,
+    isPrimary,
+    exchangeRate,
+    rateUpdatedAt: new Date(),
     weightSlabs,
     cityOverrides
   });
+
+  if (!isPrimary && currency !== primary.currency.toUpperCase()) {
+    await repository.syncCurrencyRate(currency, exchangeRate, created._id);
+  }
+
+  return created;
 }
 
 async function updateCountry(id, data) {
   const country = await getById(id);
+  const { countries, primary } = await loadWithPrimary();
 
   if (
     data.countryCode &&
@@ -124,14 +223,92 @@ async function updateCountry(id, data) {
     }
   }
 
-  if (data.weightSlabs) {
-    data.weightSlabs = validateSlabs(data.weightSlabs);
+  const updates = { ...data };
+  const isPrimary = String(primary._id) === String(country._id);
+  const nextCurrency = (updates.currency || country.currency).toUpperCase();
+
+  if (updates.currency) {
+    updates.currency = nextCurrency;
   }
 
-  if (data.cityOverrides) {
+  let syncRate = null;
+
+  if (isPrimary) {
+    if (nextCurrency !== country.currency.toUpperCase()) {
+      if (countries.length > 1) {
+        throw createError(
+          "The primary currency cannot be changed while other countries exist"
+        );
+      }
+
+      assertBaseCurrency(nextCurrency);
+    }
+
+    // Primary is always rate 1 and always flagged
+    updates.isPrimary = true;
+    updates.exchangeRate = 1;
+  } else {
+    delete updates.isPrimary;
+
+    const needsRate =
+      updates.exchangeRate !== undefined ||
+      updates.currency !== undefined ||
+      updates.isActive === true;
+
+    if (needsRate) {
+      let rate;
+
+      if (nextCurrency === primary.currency.toUpperCase()) {
+        rate = 1;
+      } else {
+        rate = toRate(updates.exchangeRate);
+
+        if (rate === null && nextCurrency === country.currency.toUpperCase()) {
+          rate = toRate(country.exchangeRate);
+        }
+
+        if (rate === null) {
+          const sameCurrency = countries.find(
+            item =>
+              String(item._id) !== String(id) &&
+              item.currency === nextCurrency &&
+              toRate(item.exchangeRate) !== null
+          );
+
+          if (sameCurrency) {
+            rate = sameCurrency.exchangeRate;
+          }
+        }
+
+        if (rate === null) {
+          throw createError(
+            `Enter the exchange rate: how many ${nextCurrency} equal 1 ${primary.currency}`
+          );
+        }
+
+        syncRate = rate;
+      }
+
+      const rateChanged =
+        toRate(country.exchangeRate) !== rate ||
+        nextCurrency !== country.currency.toUpperCase();
+
+      updates.exchangeRate = rate;
+
+      if (rateChanged) {
+        updates.rateUpdatedAt = new Date();
+      }
+    }
+  }
+
+  if (updates.weightSlabs) {
+    updates.weightSlabs = validateSlabs(updates.weightSlabs);
+  }
+
+  if (updates.cityOverrides) {
     const cityNames = new Set();
 
-    data.cityOverrides = data.cityOverrides.map(city => {
+    updates.cityOverrides = updates.cityOverrides.map(city => {
       const key = normalize(city.city);
 
       if (!key || cityNames.has(key)) {
@@ -149,11 +326,29 @@ async function updateCountry(id, data) {
     });
   }
 
-  return repository.update(id, data);
+  const updated = await repository.update(id, updates);
+
+  if (syncRate !== null) {
+    await repository.syncCurrencyRate(nextCurrency, syncRate, id);
+  }
+
+  return updated;
 }
 
 async function deleteCountry(id) {
   const country = await getById(id);
+  const { countries, primary } = await loadWithPrimary();
+
+  if (
+    countries.length > 1 &&
+    String(primary._id) === String(country._id)
+  ) {
+    throw createError(
+      "The primary country cannot be deleted while other countries exist. " +
+      "Its currency is the base for every exchange rate."
+    );
+  }
+
   return repository.remove(country._id);
 }
 
