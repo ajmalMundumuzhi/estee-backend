@@ -1,13 +1,37 @@
 ﻿const service = require("./products.service");
+
 const {
   createProductSchema,
   updateProductSchema
 } = require("./products.validation");
-const cloudinaryService = require("../../services/cloudinary.service");
-const { attachProductStatus } = require("./products.status");
+
+const cloudinaryService = require(
+  "../../services/cloudinary.service"
+);
+
+const {
+  attachProductStatus
+} = require("./products.status");
 
 function formatProduct(product) {
-  return attachProductStatus(product, product.variants || []);
+  const formatted = attachProductStatus(
+    product,
+    product.variants || []
+  );
+
+  if (product.countryCode) {
+    return {
+      ...formatted,
+      countryCode: product.countryCode,
+      currency: product.currency,
+      isAvailable: product.isAvailable,
+      isSoldOut: product.isSoldOut,
+      marketPrice: product.marketPrice,
+      marketStock: product.marketStock
+    };
+  }
+
+  return formatted;
 }
 
 function sendError(res, error) {
@@ -21,7 +45,10 @@ function sendError(res, error) {
     });
   }
 
-  if (error.name === "ValidationError" || error.name === "CastError") {
+  if (
+    error.name === "ValidationError" ||
+    error.name === "CastError"
+  ) {
     return res.status(400).json({
       success: false,
       message: error.message
@@ -59,7 +86,10 @@ async function list(req, res) {
 
 async function getById(req, res) {
   try {
-    const product = await service.getById(req.params.id);
+    const product = await service.getById(
+      req.params.id,
+      req.query
+    );
 
     if (!product) {
       return res.status(404).json({
@@ -80,6 +110,7 @@ async function getById(req, res) {
 async function create(req, res) {
   try {
     const data = createProductSchema.parse(req.body);
+
     const product = await service.create(data);
 
     return res.status(201).json({
@@ -95,7 +126,11 @@ async function create(req, res) {
 async function update(req, res) {
   try {
     const data = updateProductSchema.parse(req.body);
-    const product = await service.update(req.params.id, data);
+
+    const product = await service.update(
+      req.params.id,
+      data
+    );
 
     if (!product) {
       return res.status(404).json({
@@ -116,7 +151,9 @@ async function update(req, res) {
 
 async function deactivate(req, res) {
   try {
-    const product = await service.deletePermanently(req.params.id);
+    const product = await service.deletePermanently(
+      req.params.id
+    );
 
     if (!product) {
       return res.status(404).json({

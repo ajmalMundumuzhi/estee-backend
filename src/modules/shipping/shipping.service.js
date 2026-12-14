@@ -16,7 +16,9 @@ function normalize(value) {
 function toRate(value) {
   const number = Number(value);
 
-  return Number.isFinite(number) && number > 0 ? number : null;
+  return Number.isFinite(number) && number > 0
+    ? number
+    : null;
 }
 
 function validateSlabs(slabs) {
@@ -25,7 +27,8 @@ function validateSlabs(slabs) {
   }
 
   const sorted = [...slabs].sort(
-    (a, b) => Number(a.minWeightGrams) - Number(b.minWeightGrams)
+    (a, b) =>
+      Number(a.minWeightGrams) - Number(b.minWeightGrams)
   );
 
   for (let index = 0; index < sorted.length; index += 1) {
@@ -43,7 +46,9 @@ function validateSlabs(slabs) {
       max <= min ||
       rate < 0
     ) {
-      throw createError("One or more weight slabs contain invalid values");
+      throw createError(
+        "One or more weight slabs contain invalid values"
+      );
     }
 
     if (
@@ -57,11 +62,6 @@ function validateSlabs(slabs) {
   return sorted;
 }
 
-/**
- * The primary country is the first one ever added.
- * Newly created primaries are flagged; for older data without the
- * flag, the oldest country is treated as primary.
- */
 async function loadWithPrimary() {
   const countries = await repository.findAll();
 
@@ -69,12 +69,15 @@ async function loadWithPrimary() {
     return { countries, primary: null };
   }
 
-  const flagged = countries.find(country => country.isPrimary);
+  const flagged = countries.find(
+    country => country.isPrimary
+  );
 
   const primary =
     flagged ||
     [...countries].sort(
-      (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+      (a, b) =>
+        new Date(a.createdAt) - new Date(b.createdAt)
     )[0];
 
   return { countries, primary };
@@ -101,8 +104,12 @@ async function listAll() {
     return {
       ...country.toObject(),
       isPrimary,
-      exchangeRate: isPrimary ? 1 : toRate(country.exchangeRate),
-      primaryCurrency: primary ? primary.currency : null
+      exchangeRate: isPrimary
+        ? 1
+        : toRate(country.exchangeRate),
+      primaryCurrency: primary
+        ? primary.currency
+        : null
     };
   });
 }
@@ -122,10 +129,15 @@ async function getById(id) {
 }
 
 async function createCountry(data) {
-  const existing = await repository.findByCountryCode(data.countryCode);
+  const existing = await repository.findByCountryCode(
+    data.countryCode
+  );
 
   if (existing) {
-    throw createError("A country with this country code already exists", 409);
+    throw createError(
+      "A country with this country code already exists",
+      409
+    );
   }
 
   const { countries, primary } = await loadWithPrimary();
@@ -136,58 +148,49 @@ async function createCountry(data) {
   let exchangeRate;
 
   if (!primary) {
-    // First country: defines the primary currency
     assertBaseCurrency(currency);
     isPrimary = true;
     exchangeRate = 1;
-  } else if (currency === primary.currency.toUpperCase()) {
+  } else if (
+    currency === primary.currency.toUpperCase()
+  ) {
     exchangeRate = 1;
   } else {
-    exchangeRate = toRate(data.exchangeRate);
+    const sameCurrency = countries.find(
+      country => country.currency === currency
+    );
 
-    if (exchangeRate === null) {
-      // Reuse the rate of another country with the same currency
-      const sameCurrency = countries.find(
-        country =>
-          country.currency === currency &&
-          toRate(country.exchangeRate) !== null
-      );
-
-      if (sameCurrency) {
-        exchangeRate = sameCurrency.exchangeRate;
-      }
-    }
-
-    if (exchangeRate === null) {
-      throw createError(
-        `Enter the exchange rate: how many ${currency} equal 1 ${primary.currency}`
-      );
-    }
+    exchangeRate =
+      data.exchangeRate === undefined
+        ? toRate(sameCurrency?.exchangeRate)
+        : toRate(data.exchangeRate);
   }
 
   const weightSlabs = validateSlabs(data.weightSlabs);
 
   const cityNames = new Set();
 
-  const cityOverrides = (data.cityOverrides || []).map(city => {
-    const key = normalize(city.city);
+  const cityOverrides = (data.cityOverrides || []).map(
+    city => {
+      const key = normalize(city.city);
 
-    if (!key) {
-      throw createError("City name is required");
+      if (!key) {
+        throw createError("City name is required");
+      }
+
+      if (cityNames.has(key)) {
+        throw createError(`Duplicate city: ${city.city}`);
+      }
+
+      cityNames.add(key);
+
+      return {
+        city: city.city.trim(),
+        weightSlabs: validateSlabs(city.weightSlabs),
+        isActive: city.isActive !== false
+      };
     }
-
-    if (cityNames.has(key)) {
-      throw createError(`Duplicate city: ${city.city}`);
-    }
-
-    cityNames.add(key);
-
-    return {
-      city: city.city.trim(),
-      weightSlabs: validateSlabs(city.weightSlabs),
-      isActive: city.isActive !== false
-    };
-  });
+  );
 
   const created = await repository.create({
     ...data,
@@ -201,8 +204,15 @@ async function createCountry(data) {
     cityOverrides
   });
 
-  if (!isPrimary && currency !== primary.currency.toUpperCase()) {
-    await repository.syncCurrencyRate(currency, exchangeRate, created._id);
+  if (
+    !isPrimary &&
+    currency !== primary.currency.toUpperCase()
+  ) {
+    await repository.syncCurrencyRate(
+      currency,
+      exchangeRate,
+      created._id
+    );
   }
 
   return created;
@@ -216,25 +226,40 @@ async function updateCountry(id, data) {
     data.countryCode &&
     data.countryCode.toUpperCase() !== country.countryCode
   ) {
-    const existing = await repository.findByCountryCode(data.countryCode);
+    const existing = await repository.findByCountryCode(
+      data.countryCode
+    );
 
-    if (existing && String(existing._id) !== String(id)) {
-      throw createError("Another country already uses this country code", 409);
+    if (
+      existing &&
+      String(existing._id) !== String(id)
+    ) {
+      throw createError(
+        "Another country already uses this country code",
+        409
+      );
     }
   }
 
   const updates = { ...data };
-  const isPrimary = String(primary._id) === String(country._id);
-  const nextCurrency = (updates.currency || country.currency).toUpperCase();
+
+  const isPrimary =
+    String(primary._id) === String(country._id);
+
+  const nextCurrency = (
+    updates.currency || country.currency
+  ).toUpperCase();
 
   if (updates.currency) {
     updates.currency = nextCurrency;
   }
 
-  let syncRate = null;
+  let syncRate;
 
   if (isPrimary) {
-    if (nextCurrency !== country.currency.toUpperCase()) {
+    if (
+      nextCurrency !== country.currency.toUpperCase()
+    ) {
       if (countries.length > 1) {
         throw createError(
           "The primary currency cannot be changed while other countries exist"
@@ -244,7 +269,6 @@ async function updateCountry(id, data) {
       assertBaseCurrency(nextCurrency);
     }
 
-    // Primary is always rate 1 and always flagged
     updates.isPrimary = true;
     updates.exchangeRate = 1;
   } else {
@@ -258,31 +282,24 @@ async function updateCountry(id, data) {
     if (needsRate) {
       let rate;
 
-      if (nextCurrency === primary.currency.toUpperCase()) {
+      if (
+        nextCurrency === primary.currency.toUpperCase()
+      ) {
         rate = 1;
       } else {
-        rate = toRate(updates.exchangeRate);
-
-        if (rate === null && nextCurrency === country.currency.toUpperCase()) {
+        if (updates.exchangeRate !== undefined) {
+          rate = toRate(updates.exchangeRate);
+        } else if (
+          nextCurrency === country.currency.toUpperCase()
+        ) {
           rate = toRate(country.exchangeRate);
-        }
-
-        if (rate === null) {
-          const sameCurrency = countries.find(
-            item =>
-              String(item._id) !== String(id) &&
-              item.currency === nextCurrency &&
-              toRate(item.exchangeRate) !== null
-          );
-
-          if (sameCurrency) {
-            rate = sameCurrency.exchangeRate;
-          }
-        }
-
-        if (rate === null) {
-          throw createError(
-            `Enter the exchange rate: how many ${nextCurrency} equal 1 ${primary.currency}`
+        } else {
+          rate = toRate(
+            countries.find(
+              item =>
+                String(item._id) !== String(id) &&
+                item.currency === nextCurrency
+            )?.exchangeRate
           );
         }
 
@@ -302,34 +319,44 @@ async function updateCountry(id, data) {
   }
 
   if (updates.weightSlabs) {
-    updates.weightSlabs = validateSlabs(updates.weightSlabs);
+    updates.weightSlabs = validateSlabs(
+      updates.weightSlabs
+    );
   }
 
   if (updates.cityOverrides) {
     const cityNames = new Set();
 
-    updates.cityOverrides = updates.cityOverrides.map(city => {
-      const key = normalize(city.city);
+    updates.cityOverrides = updates.cityOverrides.map(
+      city => {
+        const key = normalize(city.city);
 
-      if (!key || cityNames.has(key)) {
-        throw createError("City names must be present and unique");
+        if (!key || cityNames.has(key)) {
+          throw createError(
+            "City names must be present and unique"
+          );
+        }
+
+        cityNames.add(key);
+
+        return {
+          ...(city._id ? { _id: city._id } : {}),
+          city: city.city.trim(),
+          weightSlabs: validateSlabs(city.weightSlabs),
+          isActive: city.isActive !== false
+        };
       }
-
-      cityNames.add(key);
-
-      return {
-        ...(city._id ? { _id: city._id } : {}),
-        city: city.city.trim(),
-        weightSlabs: validateSlabs(city.weightSlabs),
-        isActive: city.isActive !== false
-      };
-    });
+    );
   }
 
   const updated = await repository.update(id, updates);
 
-  if (syncRate !== null) {
-    await repository.syncCurrencyRate(nextCurrency, syncRate, id);
+  if (syncRate !== undefined) {
+    await repository.syncCurrencyRate(
+      nextCurrency,
+      syncRate,
+      id
+    );
   }
 
   return updated;
@@ -357,13 +384,18 @@ function findMatchingSlab(slabs, totalWeightGrams) {
     const min = Number(slab.minWeightGrams);
     const max = Number(slab.maxWeightGrams);
 
-    return totalWeightGrams > min && totalWeightGrams <= max;
+    return (
+      totalWeightGrams > min &&
+      totalWeightGrams <= max
+    );
   });
 }
 
 async function calculateCartWeight(items) {
   if (!Array.isArray(items) || items.length === 0) {
-    throw createError("Cart items are required to calculate shipping");
+    throw createError(
+      "Cart items are required to calculate shipping"
+    );
   }
 
   const merged = new Map();
@@ -382,7 +414,9 @@ async function calculateCartWeight(items) {
       quantity < 1 ||
       quantity > 100
     ) {
-      throw createError("Cart contains invalid product or quantity information");
+      throw createError(
+        "Cart contains invalid product or quantity information"
+      );
     }
 
     const key = `${productId}:${variantId}:${sizeOptionId}`;
@@ -404,7 +438,9 @@ async function calculateCartWeight(items) {
 
   for (const item of merged.values()) {
     if (item.quantity > 100) {
-      throw createError("Maximum quantity per product size is 100");
+      throw createError(
+        "Maximum quantity per product size is 100"
+      );
     }
 
     const variant = await ProductVariant.findOne({
@@ -414,19 +450,25 @@ async function calculateCartWeight(items) {
     }).select("sizes");
 
     if (!variant) {
-      throw createError("A cart product variant is no longer available");
+      throw createError(
+        "A cart product variant is no longer available"
+      );
     }
 
     const size = variant.sizes.id(item.sizeOptionId);
 
     if (!size || !size.isActive) {
-      throw createError("A selected product size is no longer available");
+      throw createError(
+        "A selected product size is no longer available"
+      );
     }
 
     const weight = Number(size.weightGrams);
 
     if (!Number.isFinite(weight) || weight <= 0) {
-      throw createError("A product is missing a valid weight");
+      throw createError(
+        "A product is missing a valid weight"
+      );
     }
 
     totalWeightGrams += weight * item.quantity;
@@ -438,11 +480,19 @@ async function calculateCartWeight(items) {
   };
 }
 
-async function getShippingQuote({ country, city, items }) {
-  const countryConfig = await repository.findByCountry(country);
+async function getShippingQuote({
+  country,
+  city,
+  items
+}) {
+  const countryConfig =
+    await repository.findByCountry(country);
 
   if (!countryConfig) {
-    throw createError("Shipping is not available for this country", 404);
+    throw createError(
+      "Shipping is not available for this country",
+      404
+    );
   }
 
   const cart = await calculateCartWeight(items);
@@ -476,12 +526,14 @@ async function getShippingQuote({ country, city, items }) {
     city: cityConfig?.city || null,
     rateType: cityConfig ? "city" : "country",
     totalWeightGrams: cart.totalWeightGrams,
+
     shippingSlab: {
       label: matchedSlab.label,
       minWeightGrams: matchedSlab.minWeightGrams,
       maxWeightGrams: matchedSlab.maxWeightGrams,
       rate: matchedSlab.rate
     },
+
     rate: Number(matchedSlab.rate)
   };
 }

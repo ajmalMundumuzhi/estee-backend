@@ -35,6 +35,20 @@ const orderItemSchema = new mongoose.Schema({
     type: String,
     default: ""
   },
+  countryCode: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{2}$/,
+    default: null
+  },
+  currency: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{3}$/,
+    default: null
+  },
   quantity: {
     type: Number,
     required: true,
@@ -59,6 +73,11 @@ const orderItemSchema = new mongoose.Schema({
     type: Number,
     required: true,
     min: 0
+  },
+  subtotalAUD: {
+    type: Number,
+    min: 0,
+    default: null
   },
   subtotal: {
     type: Number,
@@ -129,7 +148,8 @@ const orderSchema = new mongoose.Schema({
     type: [orderItemSchema],
     required: true,
     validate: {
-      validator: items => items.length > 0,
+      validator: items =>
+        Array.isArray(items) && items.length > 0,
       message: "An order must contain at least one item"
     }
   },
@@ -163,6 +183,17 @@ const orderSchema = new mongoose.Schema({
   country: {
     type: String,
     required: true
+  },
+  countryCode: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{2}$/,
+    immutable: true,
+    required: function () {
+      return this.isNew;
+    },
+    default: null
   },
   city: {
     type: String,
@@ -357,7 +388,51 @@ const orderSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
-orderSchema.index({ customerEmail: 1 });
+orderSchema.pre("validate", function () {
+  if (!this.isNew) return;
+
+  if (!this.countryCode) {
+    this.invalidate(
+      "countryCode",
+      "Inventory country is required"
+    );
+
+    return;
+  }
+
+  for (let index = 0; index < this.items.length; index++) {
+    const item = this.items[index];
+
+    if (item.countryCode !== this.countryCode) {
+      this.invalidate(
+        `items.${index}.countryCode`,
+        "Item inventory country must match the order country"
+      );
+    }
+
+    if (item.currency !== this.currency) {
+      this.invalidate(
+        `items.${index}.currency`,
+        "Item currency must match the order currency"
+      );
+    }
+
+    if (
+      item.subtotalAUD === null ||
+      item.subtotalAUD === undefined ||
+      !Number.isFinite(item.subtotalAUD)
+    ) {
+      this.invalidate(
+        `items.${index}.subtotalAUD`,
+        "Item base currency subtotal is required"
+      );
+    }
+  }
+});
+
+orderSchema.index({
+  customerEmail: 1
+});
 
 orderSchema.index({
   customerId: 1,
@@ -376,6 +451,11 @@ orderSchema.index({
 
 orderSchema.index({
   couponRedemptionId: 1
+});
+
+orderSchema.index({
+  countryCode: 1,
+  createdAt: -1
 });
 
 module.exports =

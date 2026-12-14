@@ -13,6 +13,10 @@ const {
 } = require("../../utils/money");
 
 const {
+  getMarketAvailability
+} = require("../../utils/market");
+
+const {
   getCurrencyRates
 } = require("../currency/currency.service");
 
@@ -50,6 +54,10 @@ function escapeRegex(value) {
 }
 
 function mergeCartItems(items) {
+  if (!Array.isArray(items) || !items.length) {
+    throw makeError("Your cart is empty");
+  }
+
   const merged = new Map();
 
   for (const item of items) {
@@ -65,7 +73,8 @@ function mergeCartItems(items) {
 
     if (
       !Number.isSafeInteger(quantity) ||
-      quantity < 1
+      quantity < 1 ||
+      quantity > 100
     ) {
       throw makeError(
         "Invalid product quantity"
@@ -86,14 +95,8 @@ function mergeCartItems(items) {
 
   const result = [...merged.values()];
 
-  if (!result.length) {
-    throw makeError("Your cart is empty");
-  }
-
   if (
-    result.some(item =>
-      item.quantity > 100
-    )
+    result.some(item => item.quantity > 100)
   ) {
     throw makeError(
       "Maximum quantity per product size is 100"
@@ -107,6 +110,12 @@ async function getCountryConfiguration(
   country,
   session = null
 ) {
+  const value = String(country || "").trim();
+
+  if (!value) {
+    throw makeError("Country is required");
+  }
+
   const countryConfig = await withSession(
     ShippingRate.findOne({
       isActive: true,
@@ -114,13 +123,12 @@ async function getCountryConfiguration(
       $or: [
         {
           country: new RegExp(
-            `^${escapeRegex(country)}$`,
+            `^${escapeRegex(value)}$`,
             "i"
           )
         },
         {
-          countryCode:
-            String(country).toUpperCase()
+          countryCode: value.toUpperCase()
         }
       ]
     }),
@@ -163,8 +171,7 @@ async function getProductCategoryIds(
     let category;
 
     if (categoryCache.has(categoryId)) {
-      category =
-        categoryCache.get(categoryId);
+      category = categoryCache.get(categoryId);
     } else {
       category = await withSession(
         Category.findById(categoryId)
@@ -189,10 +196,36 @@ async function getProductCategoryIds(
 
 async function getCartItems({
   items,
+  countryCode,
   currency,
   exchangeRate,
   session = null
 }) {
+  const selectedCountryCode = String(
+    countryCode || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(selectedCountryCode)) {
+    throw makeError(
+      "A valid market country is required"
+    );
+  }
+
+  const selectedCurrency =
+    normalizeCurrency(currency);
+
+  const rate = Number(exchangeRate);
+
+  if (
+    !Number.isFinite(rate) ||
+    rate <= 0
+  ) {
+    throw makeError(
+      "Invalid exchange rate",
+      503
+    );
+  }
+
   const requestedItems =
     mergeCartItems(items);
 
@@ -214,6 +247,13 @@ async function getCartItems({
       throw makeError(
         "A selected product is no longer available",
         404
+      );
+    }
+
+    if (product.isSoldOut === true) {
+      throw makeError(
+        `${product.name} is sold out`,
+        409
       );
     }
 
@@ -244,16 +284,66 @@ async function getCartItems({
       );
     }
 
-    if (
-      Number(size.stock) < item.quantity
-    ) {
+    const availability =
+      getMarketAvailability(
+        size,
+        selectedCountryCode
+      );
+
+    if (!availability.isAvailable) {
       throw makeError(
-        `Insufficient stock for ${product.name}`,
+        `${product.name} is unavailable in the selected country`,
         409
       );
     }
 
-    const price = Number(size.price);
+    if (
+      availability.currency !==
+      selectedCurrency
+    ) {
+      throw makeError(
+        `Invalid market currency for ${product.name}`,
+        409
+      );
+    }
+
+    const stock = Number(
+      availability.stock
+    );
+
+    if (
+      !Number.isSafeInteger(stock) ||
+      stock < 0
+    ) {
+      throw makeError(
+        `Invalid inventory for ${product.name}`,
+        409
+      );
+    }
+
+    if (
+      availability.isSoldOut ||
+      stock < item.quantity
+    ) {
+      throw makeError(
+        `Insufficient stock for ${product.name}. Only ${stock} available in ${selectedCountryCode}`,
+        409
+      );
+    }
+
+    if (
+      availability.price === null ||
+      availability.price === undefined
+    ) {
+      throw makeError(
+        `Regional price is not configured for ${product.name}`,
+        409
+      );
+    }
+
+    const price = Number(
+      availability.price
+    );
 
     const weightGrams = Number(
       size.weightGrams
@@ -264,7 +354,7 @@ async function getCartItems({
       price < 0
     ) {
       throw makeError(
-        `Invalid price for ${product.name}`
+        `Invalid regional price for ${product.name}`
       );
     }
 
@@ -277,30 +367,27 @@ async function getCartItems({
       );
     }
 
-    const unitPriceAUD = roundMoney(
+    const unitPrice = roundMoney(
       price,
-      BASE_CURRENCY
+      selectedCurrency
     );
-
-    const unitPrice = convertMoney(
-      unitPriceAUD,
-      exchangeRate,
-      currency
-    );
-
-    const subtotalAUD =
-      calculateItemSubtotal(
-        unitPriceAUD,
-        item.quantity,
-        BASE_CURRENCY
-      );
 
     const subtotal =
       calculateItemSubtotal(
         unitPrice,
         item.quantity,
-        currency
+        selectedCurrency
       );
+
+    const unitPriceAUD = roundMoney(
+      unitPrice / rate,
+      BASE_CURRENCY
+    );
+
+    const subtotalAUD = roundMoney(
+      subtotal / rate,
+      BASE_CURRENCY
+    );
 
     const categoryIds =
       await getProductCategoryIds(
@@ -318,6 +405,7 @@ async function getCartItems({
       productId: product._id,
       variantId: variant._id,
       sizeOptionId: size._id,
+
       productName: product.name,
 
       categoryId: product.categoryId,
@@ -328,12 +416,24 @@ async function getCartItems({
       sku: size.sku || "",
       image: variant.images?.[0] || "",
 
+      countryCode: selectedCountryCode,
+      currency: selectedCurrency,
+
       quantity: item.quantity,
+
+      stock,
+
+      compareAtPrice:
+        availability.compareAtPrice,
+
       weightGrams,
-      totalWeightGrams: itemWeightGrams,
+
+      totalWeightGrams:
+        itemWeightGrams,
 
       unitPriceAUD,
       unitPrice,
+
       subtotalAUD,
       subtotal
     });
@@ -341,6 +441,7 @@ async function getCartItems({
 
   return {
     items: cartItems,
+
     totalWeightGrams:
       Math.ceil(totalWeightGrams)
   };
@@ -364,7 +465,7 @@ function calculateCartShipping({
     ? cityConfig.weightSlabs
     : countryConfig.weightSlabs;
 
-  const slab = slabs.find(entry =>
+  const slab = (slabs || []).find(entry =>
     totalWeightGrams >
       Number(entry.minWeightGrams) &&
     totalWeightGrams <=
@@ -427,6 +528,7 @@ function calculateCartShipping({
 async function buildCartPricing({
   items,
   country,
+  countryCode,
   city = "",
   currency = BASE_CURRENCY,
   session = null
@@ -436,9 +538,38 @@ async function buildCartPricing({
 
   const countryConfig =
     await getCountryConfiguration(
-      country,
+      country || countryCode,
       session
     );
+
+  const selectedCountryCode = String(
+    countryConfig.countryCode
+  ).trim().toUpperCase();
+
+  if (
+    countryCode &&
+    String(countryCode).trim().toUpperCase() !==
+      selectedCountryCode
+  ) {
+    throw makeError(
+      "Selected market does not match the delivery country",
+      409
+    );
+  }
+
+  const configuredCurrency =
+    normalizeCurrency(
+      countryConfig.currency
+    );
+
+  if (
+    configuredCurrency !== selectedCurrency
+  ) {
+    throw makeError(
+      "Selected currency does not match the delivery country",
+      409
+    );
+  }
 
   const currencyData =
     await getCurrencyRates(
@@ -482,7 +613,13 @@ async function buildCartPricing({
 
   const cart = await getCartItems({
     items,
-    currency: selectedCurrency,
+
+    countryCode:
+      selectedCountryCode,
+
+    currency:
+      selectedCurrency,
+
     exchangeRate,
     session
   });
@@ -495,7 +632,9 @@ async function buildCartPricing({
       totalWeightGrams:
         cart.totalWeightGrams,
 
-      currency: selectedCurrency,
+      currency:
+        selectedCurrency,
+
       exchangeRate
     });
 
@@ -531,7 +670,9 @@ async function buildCartPricing({
 
   return {
     baseCurrency: BASE_CURRENCY,
+
     currency: selectedCurrency,
+
     exchangeRate,
 
     exchangeRateDate:
@@ -543,8 +684,12 @@ async function buildCartPricing({
     isStale:
       currencyData.isStale ?? false,
 
-    country: countryConfig.country,
-    countryCode: countryConfig.countryCode,
+    country:
+      countryConfig.country,
+
+    countryCode:
+      selectedCountryCode,
+
     city,
 
     items: cart.items,
@@ -571,9 +716,16 @@ async function validateCartCoupon(
 
   const pricing = await buildCartPricing({
     items: parsed.items,
+
     country: parsed.country,
+
+    countryCode:
+      parsed.countryCode,
+
     city: parsed.city,
-    currency: parsed.currency
+
+    currency:
+      parsed.currency
   });
 
   const {
@@ -581,7 +733,9 @@ async function validateCartCoupon(
     calculation
   } = await evaluateCoupon({
     code: parsed.code,
+
     customerId,
+
     items: pricing.items,
 
     shippingChargeAUD:
@@ -590,7 +744,8 @@ async function validateCartCoupon(
     shippingCharge:
       pricing.shippingCharge,
 
-    currency: pricing.currency,
+    currency:
+      pricing.currency,
 
     exchangeRate:
       pricing.exchangeRate
@@ -601,9 +756,13 @@ async function validateCartCoupon(
 
     coupon: {
       id: coupon._id,
+
       code: coupon.code,
+
       name: coupon.name,
-      description: coupon.description,
+
+      description:
+        coupon.description,
 
       discountType:
         coupon.discountType,
@@ -612,7 +771,8 @@ async function validateCartCoupon(
         coupon.discountAmount,
 
       baseCurrency:
-        coupon.baseCurrency || BASE_CURRENCY
+        coupon.baseCurrency ||
+        BASE_CURRENCY
     },
 
     ...calculation,
@@ -632,9 +792,20 @@ async function validateCartCoupon(
     isStale:
       pricing.isStale,
 
-    country: pricing.country,
-    countryCode: pricing.countryCode,
-    city: pricing.city,
+    country:
+      pricing.country,
+
+    countryCode:
+      pricing.countryCode,
+
+    currency:
+      pricing.currency,
+
+    exchangeRate:
+      pricing.exchangeRate,
+
+    city:
+      pricing.city,
 
     totalWeightGrams:
       pricing.totalWeightGrams,

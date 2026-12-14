@@ -1,21 +1,115 @@
 ﻿const { z } = require("zod");
 
+const moneySchema = z.number().finite().nonnegative();
+
+const marketSchema = z.object({
+  countryCode: z.string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}$/),
+
+  currency: z.string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/),
+
+  price: moneySchema,
+
+  compareAtPrice: moneySchema
+    .nullable()
+    .optional(),
+
+  stock: z.number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(0),
+
+  isActive: z.boolean().default(true)
+}).superRefine((market, ctx) => {
+  if (
+    market.compareAtPrice != null &&
+    market.compareAtPrice < market.price
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["compareAtPrice"],
+      message: "Compare-at price cannot be lower than selling price"
+    });
+  }
+});
+
+const marketsSchema = z.array(marketSchema)
+  .min(1, "At least one market is required")
+  .superRefine((markets, ctx) => {
+    const countries = new Set();
+
+    markets.forEach((market, index) => {
+      if (countries.has(market.countryCode)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "countryCode"],
+          message: "Duplicate country configuration"
+        });
+      }
+
+      countries.add(market.countryCode);
+    });
+  });
+
 const sizeOptionSchema = z.object({
-  size: z.string().trim().min(1, "Size is required"),
-  sku: z.string().trim().optional(),
-  price: z.coerce.number().nonnegative(),
-  compareAtPrice: z.coerce.number().nonnegative().nullable().optional(),
-  weightGrams: z.coerce.number().int().positive({
-    message: "Weight must be greater than 0 grams"
-  }),
-  stock: z.coerce.number().int().nonnegative().default(0),
+  _id: z.string()
+    .regex(/^[a-fA-F0-9]{24}$/)
+    .optional(),
+
+  size: z.string()
+    .trim()
+    .min(1, "Size is required"),
+
+  sku: z.string()
+    .trim()
+    .optional(),
+
+  price: z.coerce.number()
+    .nonnegative()
+    .optional(),
+
+  compareAtPrice: z.coerce.number()
+    .nonnegative()
+    .nullable()
+    .optional(),
+
+  weightGrams: z.coerce.number()
+    .int()
+    .positive({
+      message: "Weight must be greater than 0 grams"
+    }),
+
+  stock: z.coerce.number()
+    .int()
+    .nonnegative()
+    .optional(),
+
+  markets: marketsSchema,
+
   isActive: z.boolean().default(true)
 });
 
 const productVariantSchema = z.object({
-  color: z.string().trim().min(1, "Colour is required"),
-  images: z.array(z.string().url()).default([]),
-  sizes: z.array(sizeOptionSchema).min(1),
+  _id: z.string()
+    .regex(/^[a-fA-F0-9]{24}$/)
+    .optional(),
+
+  color: z.string()
+    .trim()
+    .min(1, "Colour is required"),
+
+  images: z.array(z.string().url())
+    .default([]),
+
+  sizes: z.array(sizeOptionSchema)
+    .min(1),
+
   isActive: z.boolean().default(true)
 });
 

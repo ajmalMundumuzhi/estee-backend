@@ -2,7 +2,10 @@ const mongoose = require("mongoose");
 
 const Order = require("../../models/Order");
 const PaymentTransaction = require("../../models/PaymentTransaction");
-const ProductVariant = require("../../models/ProductVariant");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
 
 const {
   getStripeClient,
@@ -31,6 +34,53 @@ function validateMetadata(stripeSession, transaction) {
   }
 }
 
+function validateInventoryMarket(order, stripeSession) {
+  const countryCode = String(
+    order.countryCode || ""
+  ).trim().toUpperCase();
+
+  const currency = String(
+    order.currency || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw new Error(
+      `Original inventory country is missing for order ${order._id}`
+    );
+  }
+
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw new Error(
+      `Invalid inventory currency for order ${order._id}`
+    );
+  }
+
+  if (
+    stripeSession.metadata?.countryCode &&
+    stripeSession.metadata.countryCode !== countryCode
+  ) {
+    throw new Error(
+      "Stripe session inventory country does not match order"
+    );
+  }
+
+  for (const item of order.items) {
+    if (
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    ) {
+      throw new Error(
+        `Inventory market mismatch for ${item.productName}`
+      );
+    }
+  }
+
+  return {
+    countryCode,
+    currency
+  };
+}
+
 async function markPaymentSucceeded(stripeSession) {
   const session = await mongoose.startSession();
 
@@ -43,13 +93,20 @@ async function markPaymentSucceeded(stripeSession) {
       }).session(session);
 
       if (!transaction) {
-        throw new Error("Payment transaction not found");
+        throw new Error(
+          "Payment transaction not found"
+        );
       }
 
-      validateMetadata(stripeSession, transaction);
+      validateMetadata(
+        stripeSession,
+        transaction
+      );
 
       if (stripeSession.payment_status !== "paid") {
-        throw new Error("Stripe payment is not completed");
+        throw new Error(
+          "Stripe payment is not completed"
+        );
       }
 
       validateStripePayment(
@@ -87,8 +144,16 @@ async function markPaymentSucceeded(stripeSession) {
         );
       }
 
-      if (order.paymentStatus === "paid") {
-        throw new Error("Order is already paid");
+      if (
+        [
+          "paid",
+          "refunded",
+          "partially_refunded"
+        ].includes(order.paymentStatus)
+      ) {
+        throw new Error(
+          "Order payment has already been processed"
+        );
       }
 
       if (
@@ -100,11 +165,17 @@ async function markPaymentSucceeded(stripeSession) {
         );
       }
 
+      validateInventoryMarket(
+        order,
+        stripeSession
+      );
+
       if (order.couponRedemptionId) {
-        const redemption = await confirmCouponRedemption(
-          order._id,
-          session
-        );
+        const redemption =
+          await confirmCouponRedemption(
+            order._id,
+            session
+          );
 
         if (
           !redemption ||
@@ -128,55 +199,86 @@ async function markPaymentSucceeded(stripeSession) {
         transaction.paidAt || new Date();
 
       transaction.failureCode = null;
+
       transaction.failureMessage = null;
 
-      await transaction.save({ session });
+      await transaction.save({
+        session
+      });
 
       order.paymentStatus = "paid";
+
       order.stockReserved = false;
+
       order.stockReservationExpiresAt = null;
 
       if (order.status === "pending") {
         order.status = "confirmed";
       }
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
     });
   } finally {
     await session.endSession();
   }
 }
 
-async function releaseReservedStock(order, session) {
-  if (!order.stockReserved) return;
-
-  for (const item of order.items) {
-    const result = await ProductVariant.updateOne(
-      {
-        _id: item.variantId,
-        productId: item.productId,
-        "sizes._id": item.sizeOptionId
-      },
-      {
-        $inc: {
-          "sizes.$.stock": Number(item.quantity)
-        }
-      },
-      { session }
-    );
-
-    if (result.matchedCount !== 1) {
-      throw new Error(
-        `Unable to restore stock for ${item.productName}`
-      );
-    }
+async function releaseReservedStock(
+  order,
+  stripeSession,
+  session
+) {
+  if (!order.stockReserved) {
+    return;
   }
 
+  const {
+    countryCode,
+    currency
+  } = validateInventoryMarket(
+    order,
+    stripeSession
+  );
+
+  await restoreMarketStock(
+    order.items,
+    countryCode,
+    currency,
+    session
+  );
+
   order.stockReserved = false;
+
   order.stockReservationExpiresAt = null;
 }
 
-async function markPaymentFailed(stripeSession, reason) {
+async function markPaymentFailed(
+  stripeSession,
+  reason
+) {
+  if (
+    stripeSession.payment_status === "paid" ||
+    stripeSession.payment_status === "no_payment_required"
+  ) {
+    throw new Error(
+      "Cannot release inventory for a completed payment"
+    );
+  }
+
+  const isExpired =
+    reason === "Checkout session expired";
+
+  if (
+    isExpired &&
+    stripeSession.status !== "expired"
+  ) {
+    throw new Error(
+      "Stripe checkout session has not expired"
+    );
+  }
+
   const session = await mongoose.startSession();
 
   try {
@@ -194,7 +296,10 @@ async function markPaymentFailed(stripeSession, reason) {
         return;
       }
 
-      validateMetadata(stripeSession, transaction);
+      validateMetadata(
+        stripeSession,
+        transaction
+      );
 
       const order = await Order.findById(
         transaction.orderId
@@ -202,7 +307,11 @@ async function markPaymentFailed(stripeSession, reason) {
 
       if (
         !order ||
-        order.paymentStatus === "paid"
+        [
+          "paid",
+          "refunded",
+          "partially_refunded"
+        ].includes(order.paymentStatus)
       ) {
         return;
       }
@@ -211,8 +320,13 @@ async function markPaymentFailed(stripeSession, reason) {
         order.paymentTransactionId?.toString() ===
         transaction._id.toString();
 
-      const isExpired =
-        reason === "Checkout session expired";
+      if (
+        isCurrentTransaction &&
+        order.status === "cancelled" &&
+        !order.stockReserved
+      ) {
+        return;
+      }
 
       transaction.status = isExpired
         ? "cancelled"
@@ -224,7 +338,9 @@ async function markPaymentFailed(stripeSession, reason) {
 
       transaction.failureMessage = reason;
 
-      await transaction.save({ session });
+      await transaction.save({
+        session
+      });
 
       if (!isCurrentTransaction) {
         return;
@@ -236,12 +352,19 @@ async function markPaymentFailed(stripeSession, reason) {
         session
       );
 
-      await releaseReservedStock(order, session);
+      await releaseReservedStock(
+        order,
+        stripeSession,
+        session
+      );
 
       order.paymentStatus = "failed";
+
       order.status = "cancelled";
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
     });
   } finally {
     await session.endSession();
@@ -253,8 +376,12 @@ async function handleWebhook(req, res) {
 
   try {
     const stripe = getStripeClient();
-    const webhookSecret = getStripeWebhookSecret();
-    const signature = req.headers["stripe-signature"];
+
+    const webhookSecret =
+      getStripeWebhookSecret();
+
+    const signature =
+      req.headers["stripe-signature"];
 
     if (!signature) {
       return res.status(400).json({
@@ -283,13 +410,19 @@ async function handleWebhook(req, res) {
   try {
     switch (event.type) {
       case "checkout.session.completed":
-        if (event.data.object.payment_status === "paid") {
-          await markPaymentSucceeded(event.data.object);
+        if (
+          event.data.object.payment_status === "paid"
+        ) {
+          await markPaymentSucceeded(
+            event.data.object
+          );
         }
         break;
 
       case "checkout.session.async_payment_succeeded":
-        await markPaymentSucceeded(event.data.object);
+        await markPaymentSucceeded(
+          event.data.object
+        );
         break;
 
       case "checkout.session.async_payment_failed":

@@ -11,13 +11,32 @@ const {
 const objectIdSchema = z
   .string()
   .trim()
-  .regex(/^[a-fA-F0-9]{24}$/, "Invalid ID")
-  .transform(value => value.toLowerCase());
+  .regex(
+    /^[a-fA-F0-9]{24}$/,
+    "Invalid ID"
+  )
+  .transform(
+    value => value.toLowerCase()
+  );
+
+const countryCodeSchema = z
+  .string()
+  .trim()
+  .transform(
+    value => value.toUpperCase()
+  )
+  .refine(
+    value => /^[A-Z]{2}$/.test(value),
+    "Invalid country code"
+  );
 
 const cartItemSchema = z.object({
   productId: objectIdSchema,
+
   variantId: objectIdSchema,
+
   sizeOptionId: objectIdSchema,
+
   quantity: z.coerce
     .number()
     .int()
@@ -28,12 +47,16 @@ const cartItemSchema = z.object({
 const validateCartCouponSchema = z.object({
   code: couponCodeSchema,
 
-  currency: currencyCodeSchema.default("AUD"),
+  currency:
+    currencyCodeSchema.default("AUD"),
 
   country: z.string()
     .trim()
     .min(2)
     .max(100),
+
+  countryCode:
+    countryCodeSchema.optional(),
 
   city: z.string()
     .trim()

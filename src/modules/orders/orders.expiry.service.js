@@ -1,8 +1,11 @@
 const mongoose = require("mongoose");
 
 const Order = require("../../models/Order");
-const ProductVariant = require("../../models/ProductVariant");
 const PaymentTransaction = require("../../models/PaymentTransaction");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
 
 const {
   releaseCouponReservation
@@ -19,9 +22,13 @@ async function releaseExpiredOrder(orderId) {
 
       const order = await Order.findOne({
         _id: orderId,
+
         status: "pending",
+
         paymentStatus: "pending",
+
         stockReserved: true,
+
         stockReservationExpiresAt: {
           $ne: null,
           $lte: new Date()
@@ -32,6 +39,7 @@ async function releaseExpiredOrder(orderId) {
 
       const payment = await PaymentTransaction.exists({
         orderId: order._id,
+
         transactionType: "payment"
       }).session(session);
 
@@ -39,27 +47,32 @@ async function releaseExpiredOrder(orderId) {
         return;
       }
 
-      for (const item of order.items) {
-        const result = await ProductVariant.updateOne(
-          {
-            _id: item.variantId,
-            productId: item.productId,
-            "sizes._id": item.sizeOptionId
-          },
-          {
-            $inc: {
-              "sizes.$.stock": item.quantity
-            }
-          },
-          { session }
-        );
+      const countryCode = String(
+        order.countryCode || ""
+      ).trim().toUpperCase();
 
-        if (result.matchedCount !== 1) {
-          throw new Error(
-            `Unable to restore stock for ${item.productName}`
-          );
-        }
+      const currency = String(
+        order.currency || ""
+      ).trim().toUpperCase();
+
+      if (!/^[A-Z]{2}$/.test(countryCode)) {
+        throw new Error(
+          `Original inventory country is missing for order ${order._id}`
+        );
       }
+
+      if (!/^[A-Z]{3}$/.test(currency)) {
+        throw new Error(
+          `Invalid inventory currency for order ${order._id}`
+        );
+      }
+
+      await restoreMarketStock(
+        order.items,
+        countryCode,
+        currency,
+        session
+      );
 
       await releaseCouponReservation(
         order._id,
@@ -68,8 +81,11 @@ async function releaseExpiredOrder(orderId) {
       );
 
       order.status = "cancelled";
+
       order.paymentStatus = "failed";
+
       order.stockReserved = false;
+
       order.stockReservationExpiresAt = null;
 
       await order.save({ session });
@@ -86,9 +102,13 @@ async function releaseExpiredOrder(orderId) {
 async function cleanupExpiredOrders(limit = 100) {
   const orders = await Order.find({
     status: "pending",
+
     paymentStatus: "pending",
+
     stockReserved: true,
+
     paymentTransactionId: null,
+
     stockReservationExpiresAt: {
       $ne: null,
       $lte: new Date()

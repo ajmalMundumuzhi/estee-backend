@@ -1,4 +1,3 @@
-
 const Cart = require("../../models/Cart");
 const User = require("../../models/User");
 const Product = require("../../models/Product");
@@ -7,6 +6,10 @@ const Address = require("../../models/Address");
 const ShippingRate = require("../../models/ShippingRate");
 const PaymentSetting = require("../../models/PaymentSettings");
 const Order = require("../../models/Order");
+
+const {
+  reserveMarketStock
+} = require("../../utils/market-stock");
 
 async function findCart(userId, session = null) {
   let query = Cart.findOne({ userId });
@@ -44,67 +47,67 @@ async function findVariant(variantId, session = null) {
   return query;
 }
 
+function escapeRegex(value) {
+  return String(value).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
+}
+
 async function findShippingRate(country, city) {
   return ShippingRate.findOne({
-    country: { $regex: `^${escapeRegex(country.trim())}$`, $options: "i" },
-    city: { $regex: `^${escapeRegex(city.trim())}$`, $options: "i" },
+    country: {
+      $regex: `^${escapeRegex(country.trim())}$`,
+      $options: "i"
+    },
     isActive: true
   }).lean();
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 async function findPaymentSettings() {
-  return PaymentSetting.findOne({ key: "default" }).lean();
+  return PaymentSetting.findOne({
+    key: "default"
+  }).lean();
 }
 
 async function createOrder(data, session) {
-  const [order] = await Order.create([data], { session });
+  const [order] = await Order.create(
+    [data],
+    { session }
+  );
+
   return order;
 }
 
 async function reserveStock(items, session) {
-  for (const item of items) {
-    const result = await ProductVariant.updateOne(
-      {
-        _id: item.variantId,
-        productId: item.productId,
-        isActive: true,
-        sizes: {
-          $elemMatch: {
-            _id: item.sizeOptionId,
-            isActive: true,
-            stock: { $gte: item.quantity }
-          }
-        }
-      },
-      {
-        $inc: {
-          "sizes.$[size].stock": -item.quantity
-        }
-      },
-      {
-        arrayFilters: [
-          {
-            "size._id": item.sizeOptionId,
-            "size.stock": { $gte: item.quantity },
-            "size.isActive": true
-          }
-        ],
-        session
-      }
+  if (!Array.isArray(items) || !items.length) {
+    throw Object.assign(
+      new Error("No items to reserve"),
+      { statusCode: 400 }
     );
-
-    if (result.modifiedCount !== 1) {
-      const error = new Error(
-        `Insufficient stock or unavailable size for ${item.productName}`
-      );
-      error.statusCode = 409;
-      throw error;
-    }
   }
+
+  const countryCode = items[0].countryCode;
+  const currency = items[0].currency;
+
+  if (
+    items.some(item =>
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    )
+  ) {
+    throw Object.assign(
+      new Error("Mixed inventory markets are not allowed"),
+      { statusCode: 400 }
+    );
+  }
+
+  return reserveMarketStock(
+    items,
+    countryCode,
+    currency,
+    session
+  );
 }
 
 async function clearCart(userId, session) {

@@ -3,7 +3,14 @@ const mongoose = require("mongoose");
 const Order = require("../../models/Order");
 const repository = require("./payment.transactions.repository");
 const { getStripeClient } = require("./stripe.client");
-const ProductVariant = require("../../models/ProductVariant");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
+
+const {
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
 
 const {
   toStripeMinorUnits,
@@ -61,6 +68,10 @@ function validateOrder(order, customerId) {
 
   if (!/^[A-Z]{3}$/.test(String(order.currency || ""))) {
     throw makeError("Invalid order currency");
+  }
+
+  if (!/^[A-Z]{2}$/.test(String(order.countryCode || ""))) {
+    throw makeError("Invalid order inventory country", 409);
   }
 
   toStripeMinorUnits(
@@ -148,6 +159,13 @@ async function getOrCreateTransaction(order) {
     }
 
     if (session.status === "expired") {
+      if (session.payment_status === "paid") {
+        throw makeError(
+          "Payment requires reconciliation",
+          409
+        );
+      }
+
       await repository.updateTransaction(transaction._id, {
         status: "cancelled",
         failureCode: "checkout_session_expired",
@@ -178,7 +196,8 @@ async function getOrCreateTransaction(order) {
     currency: order.currency,
     idempotencyKey: crypto.randomUUID(),
     metadata: {
-      orderNumber: order.orderNumber
+      orderNumber: order.orderNumber,
+      countryCode: order.countryCode
     }
   });
 
@@ -231,27 +250,38 @@ async function createCheckoutSession(orderId, customerId) {
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
+
         customer_email: order.customerEmail,
+
         line_items: [
           {
             price_data: {
               currency: order.currency.toLowerCase(),
+
               product_data: {
                 name: `ESTEE Order ${order.orderNumber || order._id}`,
                 description: "ESTEE eyewear order"
               },
+
               unit_amount: amount
             },
+
             quantity: 1
           }
         ],
+
         metadata: {
           orderId: order._id.toString(),
-          transactionId: transaction._id.toString()
+          transactionId: transaction._id.toString(),
+          countryCode: order.countryCode
         },
+
         client_reference_id: order._id.toString(),
+
         expires_at: expiresAt,
+
         success_url: `${frontendUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+
         cancel_url: `${frontendUrl}/payment/cancel?order_id=${order._id}`
       },
       {
@@ -277,22 +307,35 @@ async function createCheckoutSession(orderId, customerId) {
     const updatedOrder = await Order.findOneAndUpdate(
       {
         _id: order._id,
+
         customerId,
-        paymentStatus: { $ne: "paid" },
+
+        paymentStatus: {
+          $ne: "paid"
+        },
+
         status: {
           $nin: ["cancelled", "delivered", "shipped"]
         },
+
         stockReserved: true,
+
         stockReservationExpiresAt: {
           $gt: new Date()
         },
+
         totalAmount: order.totalAmount,
-        currency: order.currency
+
+        currency: order.currency,
+
+        countryCode: order.countryCode
       },
       {
         $set: {
           paymentTransactionId: transaction._id,
-          stockReservationExpiresAt: new Date(expiresAt * 1000)
+
+          stockReservationExpiresAt:
+            new Date(expiresAt * 1000)
         }
       },
       {
@@ -355,9 +398,14 @@ async function createCheckoutSession(orderId, customerId) {
 
     await repository.updateTransaction(transaction._id, {
       stripeCheckoutSessionId: createdSession.id,
+
       status: "failed",
-      failureCode: error.code || "checkout_session_creation_failed",
-      failureMessage: "Unable to create Stripe Checkout session"
+
+      failureCode:
+        error.code || "checkout_session_creation_failed",
+
+      failureMessage:
+        "Unable to create Stripe Checkout session"
     });
 
     throw error;
@@ -369,7 +417,8 @@ async function getCustomerPaymentStatus(sessionId, customerId) {
     throw makeError("Invalid Stripe session ID");
   }
 
-  const transaction = await repository.findByStripeSessionId(sessionId);
+  const transaction =
+    await repository.findByStripeSessionId(sessionId);
 
   if (
     !transaction ||
@@ -419,11 +468,13 @@ async function listTransactions(query) {
       (page - 1) * limit,
       limit
     ),
+
     repository.countTransactions(filter)
   ]);
 
   return {
     data,
+
     pagination: {
       page,
       limit,
@@ -438,7 +489,8 @@ async function getTransactionById(id) {
     throw makeError("Invalid transaction ID");
   }
 
-  const transaction = await repository.findTransactionById(id);
+  const transaction =
+    await repository.findTransactionById(id);
 
   if (!transaction) {
     throw makeError("Payment transaction not found", 404);
@@ -462,8 +514,11 @@ async function cancelCheckoutSession(orderId, customerId) {
     throw makeError("You are not authorized to cancel this order", 403);
   }
 
-  if (order.paymentStatus === "paid") {
-    throw makeError("This order has already been paid", 409);
+  if (
+    ["paid", "refunded", "partially_refunded"]
+      .includes(order.paymentStatus)
+  ) {
+    throw makeError("This order requires separate refund handling", 409);
   }
 
   if (!order.stockReserved) {
@@ -473,7 +528,30 @@ async function cancelCheckoutSession(orderId, customerId) {
     };
   }
 
-  const transaction = await repository.findByOrderId(order._id);
+  const countryCode = String(
+    order.countryCode || ""
+  ).trim().toUpperCase();
+
+  const currency = String(
+    order.currency || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw makeError(
+      "Original inventory country is missing. Manual stock review is required.",
+      409
+    );
+  }
+
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw makeError(
+      "Invalid inventory currency",
+      409
+    );
+  }
+
+  const transaction =
+    await repository.findByOrderId(order._id);
 
   if (!transaction || !transaction.stripeCheckoutSessionId) {
     throw makeError("Checkout transaction not found", 404);
@@ -495,8 +573,15 @@ async function cancelCheckoutSession(orderId, customerId) {
 
   const stripe = getStripeClient();
 
-  let stripeSession = await stripe.checkout.sessions.retrieve(
-    transaction.stripeCheckoutSessionId
+  let stripeSession =
+    await stripe.checkout.sessions.retrieve(
+      transaction.stripeCheckoutSessionId
+    );
+
+  validateCheckoutSession(
+    order,
+    transaction,
+    stripeSession
   );
 
   if (stripeSession.payment_status === "paid") {
@@ -512,13 +597,15 @@ async function cancelCheckoutSession(orderId, customerId) {
 
   if (stripeSession.status === "open") {
     try {
-      stripeSession = await stripe.checkout.sessions.expire(
-        stripeSession.id
-      );
+      stripeSession =
+        await stripe.checkout.sessions.expire(
+          stripeSession.id
+        );
     } catch (error) {
-      stripeSession = await stripe.checkout.sessions.retrieve(
-        transaction.stripeCheckoutSessionId
-      );
+      stripeSession =
+        await stripe.checkout.sessions.retrieve(
+          transaction.stripeCheckoutSessionId
+        );
 
       if (
         stripeSession.status !== "expired" ||
@@ -551,7 +638,9 @@ async function cancelCheckoutSession(orderId, customerId) {
       released = false;
 
       const currentTransaction =
-        await repository.findTransactionById(transaction._id);
+        await repository.findTransactionById(
+          transaction._id
+        );
 
       if (
         !currentTransaction ||
@@ -569,23 +658,17 @@ async function cancelCheckoutSession(orderId, customerId) {
         throw makeError("Order not found", 404);
       }
 
-      if (currentOrder.paymentStatus === "paid") {
-        throw makeError("This order has already been paid", 409);
+      if (
+        ["paid", "refunded", "partially_refunded"]
+          .includes(currentOrder.paymentStatus)
+      ) {
+        throw makeError(
+          "This order requires separate refund handling",
+          409
+        );
       }
 
       if (!currentOrder.stockReserved) {
-        await repository.updateTransaction(
-          transaction._id,
-          {
-            status: "cancelled",
-            failureCode: "checkout_cancelled",
-            failureMessage: "Customer cancelled Stripe Checkout"
-          },
-          {
-            session: dbSession
-          }
-        );
-
         return;
       }
 
@@ -599,25 +682,50 @@ async function cancelCheckoutSession(orderId, customerId) {
         );
       }
 
+      if (
+        currentOrder.countryCode !== countryCode ||
+        currentOrder.currency !== currency
+      ) {
+        throw makeError(
+          "Order inventory market has changed",
+          409
+        );
+      }
+
       const updatedOrder = await Order.findOneAndUpdate(
         {
           _id: currentOrder._id,
+
           customerId,
+
           stockReserved: true,
-          paymentStatus: { $ne: "paid" },
-          paymentTransactionId: transaction._id
+
+          paymentStatus: {
+            $in: ["pending", "failed"]
+          },
+
+          paymentTransactionId: transaction._id,
+
+          countryCode,
+
+          currency
         },
         {
           $set: {
             stockReserved: false,
+
             stockReservationExpiresAt: null,
+
             paymentStatus: "failed",
+
             status: "cancelled"
           }
         },
         {
           session: dbSession,
+
           returnDocument: "after",
+
           runValidators: true
         }
       );
@@ -629,35 +737,26 @@ async function cancelCheckoutSession(orderId, customerId) {
         );
       }
 
-      for (const item of updatedOrder.items) {
-        const result = await ProductVariant.updateOne(
-          {
-            _id: item.variantId,
-            "sizes._id": item.sizeOptionId
-          },
-          {
-            $inc: {
-              "sizes.$.stock": item.quantity
-            }
-          },
-          {
-            session: dbSession
-          }
-        );
+      await restoreMarketStock(
+        updatedOrder.items,
+        updatedOrder.countryCode,
+        updatedOrder.currency,
+        dbSession
+      );
 
-        if (result.matchedCount !== 1) {
-          throw makeError(
-            `Could not restore stock for product ${item.productName}`,
-            500
-          );
-        }
-      }
+      await releaseCouponReservation(
+        updatedOrder._id,
+        "Customer cancelled Stripe Checkout",
+        dbSession
+      );
 
       await repository.updateTransaction(
         transaction._id,
         {
           status: "cancelled",
+
           failureCode: "checkout_cancelled",
+
           failureMessage: "Customer cancelled Stripe Checkout"
         },
         {
@@ -675,6 +774,7 @@ async function cancelCheckoutSession(orderId, customerId) {
     message: released
       ? "Checkout cancelled and stock restored successfully"
       : "Stock reservation was already released",
+
     released
   };
 }

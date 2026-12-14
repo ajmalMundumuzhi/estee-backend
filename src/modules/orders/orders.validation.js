@@ -14,6 +14,15 @@ const objectId = z
   .regex(/^[a-fA-F0-9]{24}$/, "Invalid ID")
   .transform(value => value.toLowerCase());
 
+const countryCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(
+    /^[A-Z]{2}$/,
+    "Invalid country code"
+  );
+
 const optionalCouponCodeSchema = z
   .union([
     couponCodeSchema,
@@ -25,6 +34,8 @@ const optionalCouponCodeSchema = z
 
 const createOrderSchema = z.object({
   addressId: objectId,
+
+  countryCode: countryCodeSchema,
 
   currency: currencyCodeSchema,
 

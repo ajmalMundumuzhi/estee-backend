@@ -10,11 +10,15 @@ function parseValues(value) {
   const values = (Array.isArray(value) ? value : [value])
     .flatMap(item => String(item).split(","));
 
-  return [...new Set(values.map(normalize).filter(Boolean))];
+  return [
+    ...new Set(values.map(normalize).filter(Boolean))
+  ];
 }
 
 function getActiveVariants(variants) {
-  return variants.filter(variant => variant.isActive !== false);
+  return variants.filter(
+    variant => variant.isActive !== false
+  );
 }
 
 function getActiveSizes(variants) {
@@ -81,9 +85,19 @@ function getRelevance(product, search) {
   return 0;
 }
 
-async function listFilteredProducts(filter, query, page, limit) {
+async function listFilteredProducts(
+  filter,
+  query,
+  page,
+  limit,
+  market,
+  projectProductMarket
+) {
   const products = await repository.findAll(filter);
-  const productIds = products.map(product => product._id);
+
+  const productIds = products.map(
+    product => product._id
+  );
 
   const variants = productIds.length
     ? await repository.findVariants(productIds)
@@ -102,15 +116,19 @@ async function listFilteredProducts(filter, query, page, limit) {
   }
 
   const entries = products.map(product => {
-    const productVariants = getActiveVariants(
-      variantMap.get(String(product._id)) || []
+    const projected = projectProductMarket(
+      {
+        ...product,
+        variants: variantMap.get(String(product._id)) || []
+      },
+      market
     );
 
     return {
-      product,
-      variants: productVariants,
-      sizes: getActiveSizes(productVariants),
-      fabric: getFabric(product)
+      product: projected,
+      variants: projected.variants,
+      sizes: getActiveSizes(projected.variants),
+      fabric: getFabric(projected)
     };
   });
 
@@ -137,6 +155,9 @@ async function listFilteredProducts(filter, query, page, limit) {
   const minPrice = parsePrice(query.minPrice, 0);
   const maxPrice = parsePrice(query.maxPrice, Infinity);
 
+  const hasPriceFilter =
+    minPrice > 0 || maxPrice !== Infinity;
+
   const inStockOnly = String(query.inStock) === "true";
   const outOfStockOnly = String(query.outOfStock) === "true";
   const saleOnly = String(query.onSale) === "true";
@@ -149,25 +170,28 @@ async function listFilteredProducts(filter, query, page, limit) {
       return [];
     }
 
-    const matchingVariants = entry.variants.filter(variant =>
-      !selectedColors.length ||
-      selectedColors.includes(normalize(variant.color))
+    if (
+      String(query.isBestSeller) === "true" &&
+      !entry.product.isBestSeller
+    ) {
+      return [];
+    }
+
+    if (
+      String(query.isNewArrival) === "true" &&
+      !entry.product.isNewArrival
+    ) {
+      return [];
+    }
+
+    const matchingVariants = entry.variants.filter(
+      variant =>
+        !selectedColors.length ||
+        selectedColors.includes(normalize(variant.color))
     );
 
     const matchingSizes = getActiveSizes(matchingVariants)
       .filter(size => {
-        if (
-          size.price === null ||
-          size.price === undefined ||
-          size.price === ""
-        ) {
-          return false;
-        }
-
-        const price = Number(size.price);
-
-        if (!Number.isFinite(price)) return false;
-
         if (
           selectedSizes.length &&
           !selectedSizes.includes(normalize(size.size))
@@ -175,14 +199,33 @@ async function listFilteredProducts(filter, query, page, limit) {
           return false;
         }
 
-        if (price < minPrice || price > maxPrice) {
+        if (!size.isAvailable) {
+          if (hasPriceFilter || saleOnly) {
+            return false;
+          }
+
+          if (inStockOnly && !outOfStockOnly) {
+            return false;
+          }
+
+          return true;
+        }
+
+        if (!Number.isFinite(size.price)) {
+          return false;
+        }
+
+        if (
+          size.price < minPrice ||
+          size.price > maxPrice
+        ) {
           return false;
         }
 
         if (
           inStockOnly &&
           !outOfStockOnly &&
-          Number(size.stock) <= 0
+          size.stock <= 0
         ) {
           return false;
         }
@@ -190,14 +233,17 @@ async function listFilteredProducts(filter, query, page, limit) {
         if (
           outOfStockOnly &&
           !inStockOnly &&
-          Number(size.stock) > 0
+          size.stock > 0
         ) {
           return false;
         }
 
         if (
           saleOnly &&
-          !(Number(size.compareAtPrice) > price)
+          !(
+            size.compareAtPrice !== null &&
+            Number(size.compareAtPrice) > size.price
+          )
         ) {
           return false;
         }
@@ -205,18 +251,45 @@ async function listFilteredProducts(filter, query, page, limit) {
         return true;
       });
 
-    if (!matchingSizes.length) return [];
+    if (!matchingSizes.length) {
+      const noFilters =
+        !selectedSizes.length &&
+        !selectedColors.length &&
+        !hasPriceFilter &&
+        !inStockOnly &&
+        !outOfStockOnly &&
+        !saleOnly;
 
-    const lowestSize = matchingSizes.reduce((lowest, size) =>
-      Number(size.price) < Number(lowest.price)
-        ? size
-        : lowest
+      if (noFilters && !entry.product.isAvailable) {
+        return [{
+          ...entry,
+          lowestPrice: null,
+          filteredCompareAtPrice: null
+        }];
+      }
+
+      return [];
+    }
+
+    const pricedSizes = matchingSizes.filter(
+      size =>
+        size.isAvailable &&
+        Number.isFinite(size.price)
     );
+
+    const lowestSize = pricedSizes.length
+      ? pricedSizes.reduce((lowest, size) =>
+          size.price < lowest.price
+            ? size
+            : lowest
+        )
+      : null;
 
     return [{
       ...entry,
-      lowestPrice: Number(lowestSize.price),
-      filteredCompareAtPrice: lowestSize.compareAtPrice ?? null
+      lowestPrice: lowestSize?.price ?? null,
+      filteredCompareAtPrice:
+        lowestSize?.compareAtPrice ?? null
     }];
   });
 
@@ -227,19 +300,37 @@ async function listFilteredProducts(filter, query, page, limit) {
     String(a.product.name || "").localeCompare(
       String(b.product.name || ""),
       undefined,
-      { sensitivity: "base", numeric: true }
+      {
+        sensitivity: "base",
+        numeric: true
+      }
     );
+
+  function comparePrices(a, b, descending = false) {
+    if (a.lowestPrice === null && b.lowestPrice === null) {
+      return newestFirst(a, b);
+    }
+
+    if (a.lowestPrice === null) return 1;
+    if (b.lowestPrice === null) return -1;
+
+    const difference = descending
+      ? b.lowestPrice - a.lowestPrice
+      : a.lowestPrice - b.lowestPrice;
+
+    return difference || newestFirst(a, b);
+  }
 
   switch (query.sort) {
     case "price-low":
       filtered.sort((a, b) =>
-        a.lowestPrice - b.lowestPrice || newestFirst(a, b)
+        comparePrices(a, b)
       );
       break;
 
     case "price-high":
       filtered.sort((a, b) =>
-        b.lowestPrice - a.lowestPrice || newestFirst(a, b)
+        comparePrices(a, b, true)
       );
       break;
 
@@ -289,11 +380,14 @@ async function listFilteredProducts(filter, query, page, limit) {
       ...entry.product,
       variants: entry.variants,
       filteredPrice: entry.lowestPrice,
-      filteredCompareAtPrice: entry.filteredCompareAtPrice
+      filteredCompareAtPrice:
+        entry.filteredCompareAtPrice
     }));
 
   return {
     products: result,
+    countryCode: market.countryCode,
+    currency: market.currency,
     filterOptions,
     pagination: {
       total,
