@@ -20,6 +20,10 @@ const {
   confirmCouponRedemption
 } = require("../coupons/coupons.redemption.service");
 
+const {
+  removePurchasedItems
+} = require("../cart/cart.service");
+
 function makeError(message, statusCode = 400) {
   return Object.assign(new Error(message), {
     statusCode
@@ -453,6 +457,16 @@ async function markPaymentSucceeded(payment) {
 
       validateOrderMarket(order);
 
+      if (
+        String(order.customerId) !==
+        String(transaction.customerId)
+      ) {
+        throw makeError(
+          "Payment transaction customer does not match order",
+          409
+        );
+      }
+
       validateRazorpayPayment(
         order.totalAmount,
         order.currency,
@@ -558,6 +572,12 @@ async function markPaymentSucceeded(payment) {
       order.stockReservationExpiresAt = null;
 
       await order.save({ session });
+
+      await removePurchasedItems(
+        order.customerId,
+        order.items,
+        session
+      );
 
       result = {
         orderId: String(order._id),

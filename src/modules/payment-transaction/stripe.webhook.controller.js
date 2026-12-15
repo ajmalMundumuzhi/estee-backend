@@ -21,6 +21,10 @@ const {
   releaseCouponReservation
 } = require("../coupons/coupons.redemption.service");
 
+const {
+  removePurchasedItems
+} = require("../cart/cart.service");
+
 function validateMetadata(stripeSession, transaction) {
   if (
     transaction.paymentMethod !== "stripe" ||
@@ -263,6 +267,12 @@ async function markPaymentSucceeded(stripeSession) {
       await order.save({
         session
       });
+
+      await removePurchasedItems(
+        order.customerId,
+        order.items,
+        session
+      );
     });
   } finally {
     await session.endSession();
@@ -472,12 +482,14 @@ async function handleWebhook(req, res) {
             event.data.object
           );
         }
+
         break;
 
       case "checkout.session.async_payment_succeeded":
         await markPaymentSucceeded(
           event.data.object
         );
+
         break;
 
       case "checkout.session.async_payment_failed":
@@ -485,6 +497,7 @@ async function handleWebhook(req, res) {
           event.data.object,
           "Asynchronous payment failed"
         );
+
         break;
 
       case "checkout.session.expired":
@@ -492,6 +505,7 @@ async function handleWebhook(req, res) {
           event.data.object,
           "Checkout session expired"
         );
+
         break;
 
       default:

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const Cart = require("../../models/Cart");
 const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
 const ShippingRate = require("../../models/ShippingRate");
@@ -613,10 +614,132 @@ async function clearCart(
   );
 }
 
+function getCartItemKey(item) {
+  return [
+    item.productId,
+    item.variantId,
+    item.sizeOptionId
+  ].map(String).join(":");
+}
+
+async function removePurchasedItems(
+  userId,
+  orderItems,
+  session
+) {
+  if (
+    !session ||
+    !session.inTransaction()
+  ) {
+    throw new Error(
+      "Cart cleanup requires an active transaction"
+    );
+  }
+
+  validateId(userId, "customer ID");
+
+  if (
+    !Array.isArray(orderItems) ||
+    orderItems.length === 0
+  ) {
+    return;
+  }
+
+  const cart = await Cart.findOne({
+    userId
+  }).session(session);
+
+  if (
+    !cart ||
+    !cart.items ||
+    cart.items.length === 0
+  ) {
+    return;
+  }
+
+  const purchasedQuantities = new Map();
+
+  for (const item of orderItems) {
+    validateId(item.productId, "product ID");
+    validateId(item.variantId, "variant ID");
+    validateId(item.sizeOptionId, "size option ID");
+
+    const quantity = Number(item.quantity);
+
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0
+    ) {
+      throw new Error(
+        "Invalid purchased quantity"
+      );
+    }
+
+    const key = getCartItemKey(item);
+
+    purchasedQuantities.set(
+      key,
+      (purchasedQuantities.get(key) || 0) +
+        quantity
+    );
+  }
+
+  let changed = false;
+
+  for (const item of [...cart.items]) {
+    const key = getCartItemKey(item);
+
+    const purchasedQuantity =
+      purchasedQuantities.get(key) || 0;
+
+    if (purchasedQuantity <= 0) {
+      continue;
+    }
+
+    const currentQuantity =
+      Number(item.quantity);
+
+    if (
+      !Number.isSafeInteger(currentQuantity) ||
+      currentQuantity <= 0
+    ) {
+      continue;
+    }
+
+    const quantityToRemove = Math.min(
+      currentQuantity,
+      purchasedQuantity
+    );
+
+    const remainingQuantity =
+      currentQuantity - quantityToRemove;
+
+    purchasedQuantities.set(
+      key,
+      purchasedQuantity - quantityToRemove
+    );
+
+    if (remainingQuantity <= 0) {
+      item.deleteOne();
+    } else {
+      item.quantity = remainingQuantity;
+    }
+
+    changed = true;
+  }
+
+  if (changed) {
+    await cart.save({
+      session
+    });
+  }
+}
+
 module.exports = {
   getCart,
   addItem,
   updateItem,
   removeItem,
-  clearCart
+  clearCart,
+  removePurchasedItems
 };
