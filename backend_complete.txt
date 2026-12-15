@@ -1,5 +1,4 @@
-﻿
-==================================================
+﻿==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\app.js
 ==================================================
 
@@ -1099,67 +1098,128 @@ const inventoryLogSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Product",
       required: true,
-      index: true,
+      index: true
     },
     variantId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ProductVariant",
-      required: true,
+      required: true
     },
     sizeOptionId: {
       type: mongoose.Schema.Types.ObjectId,
-      required: true,
+      required: true
     },
     productName: {
       type: String,
-      default: "",
+      default: ""
     },
     color: {
       type: String,
-      default: "",
+      default: ""
     },
     size: {
       type: String,
-      default: "",
+      default: ""
     },
     sku: {
       type: String,
-      default: "",
+      default: ""
+    },
+    countryCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: null,
+      match: /^[A-Z]{2}$/
+    },
+    country: {
+      type: String,
+      trim: true,
+      default: ""
+    },
+    currency: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: null,
+      match: /^[A-Z]{3}$/
     },
     action: {
       type: String,
       enum: ["increase", "decrease", "set"],
-      required: true,
+      required: true
     },
     quantityChange: {
       type: Number,
       required: true,
+      validate: Number.isSafeInteger
     },
     previousStock: {
       type: Number,
       required: true,
       min: 0,
+      validate: Number.isSafeInteger
     },
     newStock: {
       type: Number,
       required: true,
       min: 0,
+      validate: Number.isSafeInteger
     },
     reason: {
       type: String,
       required: true,
-      trim: true,
+      trim: true
     },
     performedBy: {
       type: mongoose.Schema.Types.ObjectId,
-      default: null,
+      default: null
     },
+    orderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Order",
+      default: null
+    },
+    source: {
+      type: String,
+      enum: [
+        "manual",
+        "order",
+        "cancellation",
+        "expiry",
+        "migration"
+      ],
+      default: "manual"
+    }
   },
   { timestamps: true }
 );
 
-inventoryLogSchema.index({ productId: 1, createdAt: -1 });
-inventoryLogSchema.index({ variantId: 1, sizeOptionId: 1, createdAt: -1 });
+inventoryLogSchema.index({
+  productId: 1,
+  createdAt: -1
+});
+
+inventoryLogSchema.index({
+  variantId: 1,
+  sizeOptionId: 1,
+  createdAt: -1
+});
+
+inventoryLogSchema.index({
+  countryCode: 1,
+  createdAt: -1
+});
+
+inventoryLogSchema.index({
+  countryCode: 1,
+  productId: 1,
+  createdAt: -1
+});
+
+inventoryLogSchema.index({
+  orderId: 1
+});
 
 module.exports =
   mongoose.models.InventoryLog ||
@@ -1221,6 +1281,20 @@ const orderItemSchema = new mongoose.Schema({
     type: String,
     default: ""
   },
+  countryCode: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{2}$/,
+    default: null
+  },
+  currency: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{3}$/,
+    default: null
+  },
   quantity: {
     type: Number,
     required: true,
@@ -1245,6 +1319,11 @@ const orderItemSchema = new mongoose.Schema({
     type: Number,
     required: true,
     min: 0
+  },
+  subtotalAUD: {
+    type: Number,
+    min: 0,
+    default: null
   },
   subtotal: {
     type: Number,
@@ -1315,7 +1394,8 @@ const orderSchema = new mongoose.Schema({
     type: [orderItemSchema],
     required: true,
     validate: {
-      validator: items => items.length > 0,
+      validator: items =>
+        Array.isArray(items) && items.length > 0,
       message: "An order must contain at least one item"
     }
   },
@@ -1349,6 +1429,17 @@ const orderSchema = new mongoose.Schema({
   country: {
     type: String,
     required: true
+  },
+  countryCode: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{2}$/,
+    immutable: true,
+    required: function () {
+      return this.isNew;
+    },
+    default: null
   },
   city: {
     type: String,
@@ -1543,7 +1634,51 @@ const orderSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
-orderSchema.index({ customerEmail: 1 });
+orderSchema.pre("validate", function () {
+  if (!this.isNew) return;
+
+  if (!this.countryCode) {
+    this.invalidate(
+      "countryCode",
+      "Inventory country is required"
+    );
+
+    return;
+  }
+
+  for (let index = 0; index < this.items.length; index++) {
+    const item = this.items[index];
+
+    if (item.countryCode !== this.countryCode) {
+      this.invalidate(
+        `items.${index}.countryCode`,
+        "Item inventory country must match the order country"
+      );
+    }
+
+    if (item.currency !== this.currency) {
+      this.invalidate(
+        `items.${index}.currency`,
+        "Item currency must match the order currency"
+      );
+    }
+
+    if (
+      item.subtotalAUD === null ||
+      item.subtotalAUD === undefined ||
+      !Number.isFinite(item.subtotalAUD)
+    ) {
+      this.invalidate(
+        `items.${index}.subtotalAUD`,
+        "Item base currency subtotal is required"
+      );
+    }
+  }
+});
+
+orderSchema.index({
+  customerEmail: 1
+});
 
 orderSchema.index({
   customerId: 1,
@@ -1562,6 +1697,11 @@ orderSchema.index({
 
 orderSchema.index({
   couponRedemptionId: 1
+});
+
+orderSchema.index({
+  countryCode: 1,
+  createdAt: -1
 });
 
 module.exports =
@@ -1959,8 +2099,66 @@ module.exports =
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\models\ProductVariant.js
 ==================================================
-
 const mongoose = require("mongoose");
+
+const marketSchema = new mongoose.Schema({
+  countryCode: {
+    type: String,
+    required: true,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{2}$/
+  },
+  currency: {
+    type: String,
+    required: true,
+    uppercase: true,
+    trim: true,
+    match: /^[A-Z]{3}$/
+  },
+  price: {
+    type: Number,
+    required: true,
+    min: 0,
+    validate: Number.isFinite
+  },
+  compareAtPrice: {
+    type: Number,
+    min: 0,
+    default: null,
+    validate: {
+      validator: value =>
+        value === null || Number.isFinite(value)
+    }
+  },
+  stock: {
+    type: Number,
+    required: true,
+    min: 0,
+    default: 0,
+    validate: {
+      validator: Number.isSafeInteger,
+      message: "Stock must be a whole number"
+    }
+  },
+  isActive: {
+    type: Boolean,
+    default: true
+  }
+}, { _id: false });
+
+marketSchema.pre("validate", function () {
+  if (
+    this.compareAtPrice !== null &&
+    this.compareAtPrice !== undefined &&
+    this.compareAtPrice < this.price
+  ) {
+    this.invalidate(
+      "compareAtPrice",
+      "Compare-at price cannot be lower than selling price"
+    );
+  }
+});
 
 const sizeOptionSchema = new mongoose.Schema({
   size: {
@@ -1974,8 +2172,8 @@ const sizeOptionSchema = new mongoose.Schema({
   },
   price: {
     type: Number,
-    required: true,
-    min: 0
+    min: 0,
+    default: 0
   },
   compareAtPrice: {
     type: Number,
@@ -1991,6 +2189,20 @@ const sizeOptionSchema = new mongoose.Schema({
     type: Number,
     min: 0,
     default: 0
+  },
+  markets: {
+    type: [marketSchema],
+    default: [],
+    validate: {
+      validator: markets => {
+        const codes = markets.map(
+          market => market.countryCode
+        );
+
+        return new Set(codes).size === codes.length;
+      },
+      message: "Duplicate country configurations are not allowed"
+    }
   },
   isActive: {
     type: Boolean,
@@ -2025,12 +2237,18 @@ const productVariantSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
-productVariantSchema.index({ productId: 1, isActive: 1 });
+productVariantSchema.index({
+  productId: 1,
+  isActive: 1
+});
+
+productVariantSchema.index({
+  "sizes.markets.countryCode": 1
+});
 
 module.exports =
   mongoose.models.ProductVariant ||
   mongoose.model("ProductVariant", productVariantSchema);
-
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\models\ShippingRate.js
@@ -3690,19 +3908,69 @@ const service = require("./cart.service");
 function handleError(res, error) {
   console.error("CART API ERROR:", error);
 
-  return res.status(error.statusCode || 500).json({
+  const statusCode =
+    error.statusCode ||
+    (
+      error.name === "ValidationError" ||
+      error.name === "CastError"
+        ? 400
+        : 500
+    );
+
+  return res.status(statusCode).json({
     success: false,
-    message: error.message || "Something went wrong",
+    message:
+      error.message ||
+      "Something went wrong"
   });
+}
+
+function getCountryCode(req) {
+  const bodyCode = req.body?.countryCode;
+  const queryCode = req.query?.countryCode;
+
+  if (
+    bodyCode &&
+    queryCode &&
+    String(bodyCode).trim().toUpperCase() !==
+      String(queryCode).trim().toUpperCase()
+  ) {
+    throw Object.assign(
+      new Error("Conflicting country codes"),
+      { statusCode: 400 }
+    );
+  }
+
+  const value = bodyCode || queryCode;
+
+  if (!value) {
+    return undefined;
+  }
+
+  const countryCode = String(value)
+    .trim()
+    .toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw Object.assign(
+      new Error("Invalid country code"),
+      { statusCode: 400 }
+    );
+  }
+
+  return countryCode;
 }
 
 async function getCart(req, res) {
   try {
-    const cart = await service.getCart(req.user.id);
+    const cart = await service.getCart(
+      req.user.id,
+      getCountryCode(req)
+    );
 
     return res.status(200).json({
       success: true,
-      data: cart,
+      data: cart
     });
   } catch (error) {
     return handleError(res, error);
@@ -3711,12 +3979,18 @@ async function getCart(req, res) {
 
 async function addItem(req, res) {
   try {
-    const cart = await service.addItem(req.user.id, req.body);
+    const cart = await service.addItem(
+      req.user.id,
+      {
+        ...req.body,
+        countryCode: getCountryCode(req)
+      }
+    );
 
     return res.status(200).json({
       success: true,
       message: "Item added to cart",
-      data: cart,
+      data: cart
     });
   } catch (error) {
     return handleError(res, error);
@@ -3728,13 +4002,14 @@ async function updateItem(req, res) {
     const cart = await service.updateItem(
       req.user.id,
       req.params.itemId,
-      req.body.quantity
+      req.body.quantity,
+      getCountryCode(req)
     );
 
     return res.status(200).json({
       success: true,
       message: "Cart quantity updated",
-      data: cart,
+      data: cart
     });
   } catch (error) {
     return handleError(res, error);
@@ -3745,13 +4020,14 @@ async function removeItem(req, res) {
   try {
     const cart = await service.removeItem(
       req.user.id,
-      req.params.itemId
+      req.params.itemId,
+      getCountryCode(req)
     );
 
     return res.status(200).json({
       success: true,
       message: "Item removed from cart",
-      data: cart,
+      data: cart
     });
   } catch (error) {
     return handleError(res, error);
@@ -3760,12 +4036,15 @@ async function removeItem(req, res) {
 
 async function clearCart(req, res) {
   try {
-    const cart = await service.clearCart(req.user.id);
+    const cart = await service.clearCart(
+      req.user.id,
+      getCountryCode(req)
+    );
 
     return res.status(200).json({
       success: true,
       message: "Cart cleared",
-      data: cart,
+      data: cart
     });
   } catch (error) {
     return handleError(res, error);
@@ -3777,7 +4056,7 @@ module.exports = {
   addItem,
   updateItem,
   removeItem,
-  clearCart,
+  clearCart
 };
 
 ==================================================
@@ -3836,105 +4115,464 @@ FILE: D:\IDEs\e-commerce\estee\backend\src\modules\cart\cart.service.js
 const mongoose = require("mongoose");
 const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
+const ShippingRate = require("../../models/ShippingRate");
 const repository = require("./cart.repository");
 
-function makeError(message, statusCode) {
-  return Object.assign(new Error(message), { statusCode });
+const {
+  resolveMarket,
+  getMarketAvailability
+} = require("../../utils/market");
+
+const {
+  roundMoney,
+  calculateItemSubtotal,
+  sumMoney
+} = require("../../utils/money");
+
+function makeError(message, statusCode = 400) {
+  return Object.assign(new Error(message), {
+    statusCode
+  });
 }
 
 function validateId(id, label) {
   if (!mongoose.isValidObjectId(id)) {
-    throw makeError(`Invalid ${label}`, 400);
+    throw makeError(`Invalid ${label}`);
   }
 }
 
+function validateQuantity(value) {
+  const quantity = Number(value);
+
+  if (
+    !Number.isSafeInteger(quantity) ||
+    quantity < 1 ||
+    quantity > 100
+  ) {
+    throw makeError(
+      "Quantity must be an integer between 1 and 100"
+    );
+  }
+
+  return quantity;
+}
+
+async function getSelectedMarket(countryCode) {
+  if (countryCode) {
+    return resolveMarket(countryCode);
+  }
+
+  const primary = await ShippingRate.findOne({
+    isPrimary: true,
+    isActive: true
+  }).lean();
+
+  if (!primary) {
+    throw makeError(
+      "Primary country is not configured",
+      503
+    );
+  }
+
+  return resolveMarket(primary.countryCode);
+}
+
 function findSize(variant, sizeOptionId) {
-  return variant.sizes.find(
-    (size) =>
-      size._id.toString() === sizeOptionId &&
-      size.isActive !== false
+  return variant?.sizes?.find(
+    size =>
+      String(size._id) === String(sizeOptionId)
   );
 }
 
+function getAvailability(
+  product,
+  variant,
+  size,
+  market
+) {
+  const unavailable = {
+    countryCode: market.countryCode,
+    currency: market.currency,
+    price: null,
+    compareAtPrice: null,
+    stock: 0,
+    isAvailable: false,
+    isSoldOut: false
+  };
+
+  if (
+    !product ||
+    product.isActive === false ||
+    !variant ||
+    variant.isActive === false ||
+    !size ||
+    size.isActive === false ||
+    String(variant.productId) !== String(product._id)
+  ) {
+    return unavailable;
+  }
+
+  const availability = getMarketAvailability(
+    size,
+    market.countryCode
+  );
+
+  if (availability.currency !== market.currency) {
+    return unavailable;
+  }
+
+  if (product.isSoldOut === true) {
+    return {
+      ...availability,
+      stock: 0,
+      isSoldOut: true
+    };
+  }
+
+  return availability;
+}
+
+function assertStock(availability, quantity) {
+  if (!availability.isAvailable) {
+    throw makeError(
+      "This product is unavailable in the selected country",
+      409
+    );
+  }
+
+  if (
+    availability.isSoldOut ||
+    availability.stock < quantity
+  ) {
+    throw makeError(
+      `Only ${availability.stock} items are available in the selected country`,
+      409
+    );
+  }
+}
+
 async function getOrCreateCart(userId) {
-  let cart = await repository.findDocumentByUser(userId);
+  let cart = await repository.findDocumentByUser(
+    userId
+  );
 
   if (!cart) {
-    cart = await repository.create({
-      userId,
-      items: [],
-    });
+    try {
+      cart = await repository.create({
+        userId,
+        items: []
+      });
+    } catch (error) {
+      if (error.code !== 11000) {
+        throw error;
+      }
+
+      cart = await repository.findDocumentByUser(
+        userId
+      );
+    }
   }
 
   return cart;
 }
 
-async function getCart(userId) {
-  return (
-    (await repository.findByUser(userId)) || {
-      userId,
-      items: [],
-    }
-  );
-}
-
-async function addItem(userId, data) {
-  const { productId, variantId, sizeOptionId } = data;
-  const quantity = Number(data.quantity ?? 1);
-
-  validateId(productId, "product ID");
-  validateId(variantId, "variant ID");
-  validateId(sizeOptionId, "size option ID");
-
-  if (!Number.isInteger(quantity) || quantity < 1) {
-    throw makeError("Quantity must be a positive integer", 400);
-  }
-
+async function loadSelection(
+  productId,
+  variantId,
+  sizeOptionId
+) {
   const product = await Product.findOne({
     _id: productId,
-    isActive: true,
+    isActive: true
   }).lean();
 
   if (!product) {
-    throw makeError("Product not found or unavailable", 404);
+    throw makeError(
+      "Product not found or unavailable",
+      404
+    );
   }
 
   const variant = await ProductVariant.findOne({
     _id: variantId,
     productId,
-    isActive: true,
+    isActive: true
   }).lean();
 
   if (!variant) {
-    throw makeError("Product colour variant is unavailable", 404);
+    throw makeError(
+      "Product variant is unavailable",
+      404
+    );
   }
 
-  const size = findSize(variant, sizeOptionId);
-
-  if (!size) {
-    throw makeError("Selected size is unavailable", 404);
-  }
-
-  if (size.stock < 1) {
-    throw makeError("This size is out of stock", 400);
-  }
-
-  const cart = await getOrCreateCart(userId);
-
-  const existingItem = cart.items.find(
-    (item) =>
-      item.productId.toString() === productId &&
-      item.variantId.toString() === variantId &&
-      item.sizeOptionId.toString() === sizeOptionId
+  const size = findSize(
+    variant,
+    sizeOptionId
   );
 
-  const nextQuantity = existingItem
-    ? existingItem.quantity + quantity
-    : quantity;
-
-  if (nextQuantity > size.stock) {
-    throw makeError(`Only ${size.stock} items are available`, 400);
+  if (!size || size.isActive === false) {
+    throw makeError(
+      "Selected size is unavailable",
+      404
+    );
   }
+
+  return {
+    product,
+    variant,
+    size
+  };
+}
+
+function projectVariant(product, variant, market) {
+  if (!variant) {
+    return null;
+  }
+
+  return {
+    ...variant,
+
+    sizes: (variant.sizes || []).map(size => {
+      const availability = getAvailability(
+        product,
+        variant,
+        size,
+        market
+      );
+
+      const {
+        markets,
+        ...sizeData
+      } = size;
+
+      return {
+        ...sizeData,
+        ...availability
+      };
+    })
+  };
+}
+
+function projectCartItem(item, market) {
+  const product = item.productId;
+  const variant = item.variantId;
+
+  const size = findSize(
+    variant,
+    item.sizeOptionId
+  );
+
+  const availability = getAvailability(
+    product,
+    variant,
+    size,
+    market
+  );
+
+  const quantity = Number(item.quantity);
+
+  const validQuantity =
+    Number.isSafeInteger(quantity) &&
+    quantity >= 1 &&
+    quantity <= 100;
+
+  const canCheckout =
+    availability.isAvailable &&
+    !availability.isSoldOut &&
+    validQuantity &&
+    availability.stock >= quantity;
+
+  const unitPrice = availability.isAvailable
+    ? roundMoney(
+        availability.price,
+        market.currency
+      )
+    : null;
+
+  const subtotal =
+    unitPrice !== null && validQuantity
+      ? calculateItemSubtotal(
+          unitPrice,
+          quantity,
+          market.currency
+        )
+      : null;
+
+  let unavailableReason = null;
+
+  if (!availability.isAvailable) {
+    unavailableReason =
+      "Unavailable in selected country";
+  } else if (availability.isSoldOut) {
+    unavailableReason = "Out of stock";
+  } else if (!validQuantity) {
+    unavailableReason = "Invalid quantity";
+  } else if (availability.stock < quantity) {
+    unavailableReason =
+      `Only ${availability.stock} items available`;
+  }
+
+  return {
+    ...item,
+
+    productId: product,
+
+    variantId: projectVariant(
+      product,
+      variant,
+      market
+    ),
+
+    countryCode: market.countryCode,
+    currency: market.currency,
+
+    price: unitPrice,
+    unitPrice,
+
+    compareAtPrice:
+      availability.compareAtPrice,
+
+    stock: availability.stock,
+
+    isAvailable:
+      availability.isAvailable,
+
+    isSoldOut:
+      availability.isSoldOut,
+
+    canCheckout,
+    unavailableReason,
+    subtotal,
+
+    weightGrams:
+      Number(size?.weightGrams || 0),
+
+    totalWeightGrams:
+      validQuantity
+        ? Number(size?.weightGrams || 0) *
+          quantity
+        : 0
+  };
+}
+
+async function getCart(userId, countryCode) {
+  const market = await getSelectedMarket(
+    countryCode
+  );
+
+  const cart = await repository.findByUser(
+    userId
+  );
+
+  const items = (cart?.items || []).map(
+    item => projectCartItem(item, market)
+  );
+
+  const availableItems = items.filter(
+    item => item.canCheckout
+  );
+
+  const subtotal = sumMoney(
+    availableItems.map(item => item.subtotal),
+    market.currency
+  );
+
+  return {
+    ...(cart || { userId }),
+
+    country: market.country,
+    countryCode: market.countryCode,
+    currency: market.currency,
+
+    items,
+    subtotal,
+
+    totalQuantity: items.reduce(
+      (total, item) =>
+        total + Number(item.quantity || 0),
+      0
+    ),
+
+    totalWeightGrams: availableItems.reduce(
+      (total, item) =>
+        total + item.totalWeightGrams,
+      0
+    ),
+
+    availableItemCount:
+      availableItems.length,
+
+    unavailableItemCount:
+      items.length - availableItems.length,
+
+    canCheckout:
+      items.length > 0 &&
+      items.every(item => item.canCheckout)
+  };
+}
+
+async function addItem(userId, data) {
+  const {
+    productId,
+    variantId,
+    sizeOptionId,
+    countryCode
+  } = data;
+
+  const quantity = validateQuantity(
+    data.quantity ?? 1
+  );
+
+  validateId(productId, "product ID");
+  validateId(variantId, "variant ID");
+  validateId(sizeOptionId, "size option ID");
+
+  const market = await getSelectedMarket(
+    countryCode
+  );
+
+  const {
+    product,
+    variant,
+    size
+  } = await loadSelection(
+    productId,
+    variantId,
+    sizeOptionId
+  );
+
+  const availability = getAvailability(
+    product,
+    variant,
+    size,
+    market
+  );
+
+  const cart = await getOrCreateCart(
+    userId
+  );
+
+  const existingItem = cart.items.find(
+    item =>
+      String(item.productId) ===
+        String(productId) &&
+      String(item.variantId) ===
+        String(variantId) &&
+      String(item.sizeOptionId) ===
+        String(sizeOptionId)
+  );
+
+  const nextQuantity = validateQuantity(
+    existingItem
+      ? existingItem.quantity + quantity
+      : quantity
+  );
+
+  assertStock(
+    availability,
+    nextQuantity
+  );
 
   if (existingItem) {
     existingItem.quantity = nextQuantity;
@@ -3943,96 +4581,150 @@ async function addItem(userId, data) {
       productId,
       variantId,
       sizeOptionId,
-      quantity,
+      quantity
     });
   }
 
   await repository.save(cart);
 
-  return repository.findByUser(userId);
+  return getCart(
+    userId,
+    market.countryCode
+  );
 }
 
-async function updateItem(userId, itemId, quantity) {
+async function updateItem(
+  userId,
+  itemId,
+  quantity,
+  countryCode
+) {
   validateId(itemId, "cart item ID");
 
-  const nextQuantity = Number(quantity);
+  const nextQuantity =
+    validateQuantity(quantity);
 
-  if (!Number.isInteger(nextQuantity) || nextQuantity < 1) {
-    throw makeError("Quantity must be a positive integer", 400);
-  }
+  const market = await getSelectedMarket(
+    countryCode
+  );
 
-  const cart = await repository.findDocumentByUser(userId);
+  const cart =
+    await repository.findDocumentByUser(
+      userId
+    );
 
   if (!cart) {
-    throw makeError("Cart not found", 404);
+    throw makeError(
+      "Cart not found",
+      404
+    );
   }
 
   const item = cart.items.id(itemId);
 
   if (!item) {
-    throw makeError("Cart item not found", 404);
-  }
-
-  const variant = await ProductVariant.findOne({
-    _id: item.variantId,
-    productId: item.productId,
-    isActive: true,
-  }).lean();
-
-  if (!variant) {
-    throw makeError("Product variant is unavailable", 400);
-  }
-
-  const size = findSize(variant, item.sizeOptionId.toString());
-
-  if (!size || size.stock < nextQuantity) {
     throw makeError(
-      size ? `Only ${size.stock} items are available` : "Selected size is unavailable",
-      400
+      "Cart item not found",
+      404
     );
   }
+
+  const {
+    product,
+    variant,
+    size
+  } = await loadSelection(
+    item.productId,
+    item.variantId,
+    item.sizeOptionId
+  );
+
+  const availability = getAvailability(
+    product,
+    variant,
+    size,
+    market
+  );
+
+  assertStock(
+    availability,
+    nextQuantity
+  );
 
   item.quantity = nextQuantity;
 
   await repository.save(cart);
 
-  return repository.findByUser(userId);
+  return getCart(
+    userId,
+    market.countryCode
+  );
 }
 
-async function removeItem(userId, itemId) {
+async function removeItem(
+  userId,
+  itemId,
+  countryCode
+) {
   validateId(itemId, "cart item ID");
 
-  const cart = await repository.findDocumentByUser(userId);
+  const market = await getSelectedMarket(
+    countryCode
+  );
+
+  const cart =
+    await repository.findDocumentByUser(
+      userId
+    );
 
   if (!cart) {
-    throw makeError("Cart not found", 404);
+    throw makeError(
+      "Cart not found",
+      404
+    );
   }
 
   const item = cart.items.id(itemId);
 
   if (!item) {
-    throw makeError("Cart item not found", 404);
+    throw makeError(
+      "Cart item not found",
+      404
+    );
   }
 
   item.deleteOne();
 
   await repository.save(cart);
 
-  return repository.findByUser(userId);
+  return getCart(
+    userId,
+    market.countryCode
+  );
 }
 
-async function clearCart(userId) {
-  const cart = await repository.findDocumentByUser(userId);
+async function clearCart(
+  userId,
+  countryCode
+) {
+  const market = await getSelectedMarket(
+    countryCode
+  );
 
-  if (!cart) {
-    return { userId, items: [] };
+  const cart =
+    await repository.findDocumentByUser(
+      userId
+    );
+
+  if (cart) {
+    cart.items = [];
+    await repository.save(cart);
   }
 
-  cart.items = [];
-
-  await repository.save(cart);
-
-  return { userId, items: [] };
+  return getCart(
+    userId,
+    market.countryCode
+  );
 }
 
 module.exports = {
@@ -4040,7 +4732,7 @@ module.exports = {
   addItem,
   updateItem,
   removeItem,
-  clearCart,
+  clearCart
 };
 
 ==================================================
@@ -4435,7 +5127,6 @@ module.exports = {
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.repository.js
 ==================================================
-
 const Cart = require("../../models/Cart");
 const User = require("../../models/User");
 const Product = require("../../models/Product");
@@ -4444,6 +5135,10 @@ const Address = require("../../models/Address");
 const ShippingRate = require("../../models/ShippingRate");
 const PaymentSetting = require("../../models/PaymentSettings");
 const Order = require("../../models/Order");
+
+const {
+  reserveMarketStock
+} = require("../../utils/market-stock");
 
 async function findCart(userId, session = null) {
   let query = Cart.findOne({ userId });
@@ -4481,67 +5176,67 @@ async function findVariant(variantId, session = null) {
   return query;
 }
 
+function escapeRegex(value) {
+  return String(value).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
+}
+
 async function findShippingRate(country, city) {
   return ShippingRate.findOne({
-    country: { $regex: `^${escapeRegex(country.trim())}$`, $options: "i" },
-    city: { $regex: `^${escapeRegex(city.trim())}$`, $options: "i" },
+    country: {
+      $regex: `^${escapeRegex(country.trim())}$`,
+      $options: "i"
+    },
     isActive: true
   }).lean();
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 async function findPaymentSettings() {
-  return PaymentSetting.findOne({ key: "default" }).lean();
+  return PaymentSetting.findOne({
+    key: "default"
+  }).lean();
 }
 
 async function createOrder(data, session) {
-  const [order] = await Order.create([data], { session });
+  const [order] = await Order.create(
+    [data],
+    { session }
+  );
+
   return order;
 }
 
 async function reserveStock(items, session) {
-  for (const item of items) {
-    const result = await ProductVariant.updateOne(
-      {
-        _id: item.variantId,
-        productId: item.productId,
-        isActive: true,
-        sizes: {
-          $elemMatch: {
-            _id: item.sizeOptionId,
-            isActive: true,
-            stock: { $gte: item.quantity }
-          }
-        }
-      },
-      {
-        $inc: {
-          "sizes.$[size].stock": -item.quantity
-        }
-      },
-      {
-        arrayFilters: [
-          {
-            "size._id": item.sizeOptionId,
-            "size.stock": { $gte: item.quantity },
-            "size.isActive": true
-          }
-        ],
-        session
-      }
+  if (!Array.isArray(items) || !items.length) {
+    throw Object.assign(
+      new Error("No items to reserve"),
+      { statusCode: 400 }
     );
-
-    if (result.modifiedCount !== 1) {
-      const error = new Error(
-        `Insufficient stock or unavailable size for ${item.productName}`
-      );
-      error.statusCode = 409;
-      throw error;
-    }
   }
+
+  const countryCode = items[0].countryCode;
+  const currency = items[0].currency;
+
+  if (
+    items.some(item =>
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    )
+  ) {
+    throw Object.assign(
+      new Error("Mixed inventory markets are not allowed"),
+      { statusCode: 400 }
+    );
+  }
+
+  return reserveMarketStock(
+    items,
+    countryCode,
+    currency,
+    session
+  );
 }
 
 async function clearCart(userId, session) {
@@ -4564,7 +5259,6 @@ module.exports = {
   reserveStock,
   clearCart
 };
-
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.routes.js
@@ -5004,215 +5698,587 @@ module.exports = {
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\checkout.validation.js
 ==================================================
-const { z } = require("zod");
+const mongoose = require("mongoose");
+const crypto = require("crypto");
+
+const repository = require("./checkout.repository");
 
 const {
-  currencyCodeSchema
-} = require("../currency/currency.validation");
+  buildCartPricing
+} = require("../coupons/coupons.cart.service");
 
-const addressIdSchema = z
-  .string()
-  .trim()
-  .regex(/^[0-9a-fA-F]{24}$/, "Invalid address ID");
+const {
+  resolveMarket,
+  assertDeliveryMarket
+} = require("../../utils/market");
 
-const checkoutPreviewSchema = z.object({
-  addressId: addressIdSchema,
-  currency: currencyCodeSchema
-}).strict();
+const {
+  BASE_CURRENCY,
+  normalizeCurrency,
+  roundMoney,
+  convertMoney,
+  sumMoney
+} = require("../../utils/money");
 
-const createCheckoutSchema = z.object({
-  addressId: addressIdSchema,
-  currency: currencyCodeSchema,
-  paymentMethod: z.enum(["stripe", "cod"])
-}).strict();
+function createError(message, statusCode = 400) {
+  return Object.assign(new Error(message), {
+    statusCode
+  });
+}
+
+function createOrderNumber() {
+  return `EST-${Date.now()}-${crypto
+    .randomBytes(4)
+    .toString("hex")
+    .toUpperCase()}`;
+}
+
+async function buildCheckout(
+  userId,
+  data,
+  session = null
+) {
+  if (!userId) {
+    throw createError(
+      "Customer authentication is required",
+      401
+    );
+  }
+
+  const countryCode = String(
+    data.countryCode || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw createError(
+      "A valid shopping country is required"
+    );
+  }
+
+  const market = await resolveMarket(
+    countryCode,
+    session
+  );
+
+  const currency = normalizeCurrency(
+    data.currency
+  );
+
+  if (currency !== market.currency) {
+    throw createError(
+      "Selected currency does not match the shopping country"
+    );
+  }
+
+  const user = await repository.findUser(
+    userId,
+    session
+  );
+
+  if (!user || !user.isActive || !user.email) {
+    throw createError(
+      "Customer account is unavailable",
+      404
+    );
+  }
+
+  const address = await repository.findAddress(
+    data.addressId,
+    userId,
+    session
+  );
+
+  if (!address) {
+    throw createError(
+      "Delivery address was not found",
+      404
+    );
+  }
+
+  assertDeliveryMarket(
+    market,
+    address
+  );
+
+  const cart = await repository.findCart(
+    userId,
+    session
+  );
+
+  if (!cart || !cart.items?.length) {
+    throw createError(
+      "Your cart is empty"
+    );
+  }
+
+  const items = cart.items.map(item => ({
+    productId: item.productId,
+    variantId: item.variantId,
+    sizeOptionId: item.sizeOptionId,
+    quantity: item.quantity
+  }));
+
+  const pricing = await buildCartPricing({
+    items,
+    country: address.country,
+    countryCode,
+    city: address.city,
+    currency,
+    session
+  });
+
+  if (
+    pricing.countryCode !== countryCode ||
+    pricing.currency !== currency
+  ) {
+    throw createError(
+      "Checkout market does not match the selected country"
+    );
+  }
+
+  for (const item of pricing.items) {
+    if (
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    ) {
+      throw createError(
+        "Cart contains an invalid inventory market"
+      );
+    }
+  }
+
+  const settings =
+    await repository.findPaymentSettings();
+
+  return {
+    ...pricing,
+
+    countryCode,
+
+    user,
+    address,
+
+    rateData: {
+      baseCurrency: pricing.baseCurrency,
+      selectedCurrency: pricing.currency,
+      exchangeRate: pricing.exchangeRate,
+      rateDate: pricing.exchangeRateDate,
+      fetchedAt: pricing.exchangeRateFetchedAt,
+      isStale: pricing.isStale
+    },
+
+    paymentMethods: {
+      stripe:
+        process.env.STRIPE_ENABLED === "true",
+
+      cod:
+        settings?.cod?.enabled === true
+    }
+  };
+}
+
+async function previewCheckout(userId, data) {
+  const checkout = await buildCheckout(
+    userId,
+    data
+  );
+
+  const {
+    user,
+    ...preview
+  } = checkout;
+
+  return preview;
+}
+
+async function buildCheckoutForStripe(
+  userId,
+  data
+) {
+  const checkout = await buildCheckout(
+    userId,
+    data
+  );
+
+  if (process.env.STRIPE_ENABLED !== "true") {
+    throw createError(
+      "Stripe payments are currently unavailable",
+      503
+    );
+  }
+
+  if (
+    !Number.isFinite(checkout.totalAmount) ||
+    checkout.totalAmount <= 0
+  ) {
+    throw createError(
+      "Invalid checkout amount"
+    );
+  }
+
+  return checkout;
+}
+
+async function createCodOrder(userId, data) {
+  if (data.paymentMethod !== "cod") {
+    throw createError(
+      "This endpoint only supports cash on delivery"
+    );
+  }
+
+  const settings =
+    await repository.findPaymentSettings();
+
+  if (settings?.cod?.enabled !== true) {
+    throw createError(
+      "Cash on delivery is currently unavailable"
+    );
+  }
+
+  const session = await mongoose.startSession();
+
+  let createdOrder;
+
+  try {
+    await session.withTransaction(async () => {
+      const checkout = await buildCheckout(
+        userId,
+        data,
+        session
+      );
+
+      const minimumOrderAmount = Number(
+        settings.cod.minimumOrderAmount ?? 0
+      );
+
+      const maximumOrderAmount = Number(
+        settings.cod.maximumOrderAmount ?? 100000
+      );
+
+      if (
+        checkout.totalAmountAUD <
+        minimumOrderAmount
+      ) {
+        throw createError(
+          "Order amount is below the minimum COD amount"
+        );
+      }
+
+      if (
+        checkout.totalAmountAUD >
+        maximumOrderAmount
+      ) {
+        throw createError(
+          "Order amount exceeds the maximum COD amount"
+        );
+      }
+
+      const additionalChargeAUD = roundMoney(
+        Number(
+          settings.cod.additionalCharge ?? 0
+        ),
+        BASE_CURRENCY
+      );
+
+      const additionalCharge = convertMoney(
+        additionalChargeAUD,
+        checkout.exchangeRate,
+        checkout.currency
+      );
+
+      const shippingChargeAUD = sumMoney(
+        [
+          checkout.shippingChargeAUD,
+          additionalChargeAUD
+        ],
+        BASE_CURRENCY
+      );
+
+      const shippingCharge = sumMoney(
+        [
+          checkout.shippingCharge,
+          additionalCharge
+        ],
+        checkout.currency
+      );
+
+      const totalAmountAUD = sumMoney(
+        [
+          checkout.subtotalAUD,
+          shippingChargeAUD
+        ],
+        BASE_CURRENCY
+      );
+
+      const totalAmount = sumMoney(
+        [
+          checkout.subtotal,
+          shippingCharge
+        ],
+        checkout.currency
+      );
+
+      if (
+        !Number.isFinite(totalAmount) ||
+        totalAmount <= 0
+      ) {
+        throw createError(
+          "Invalid order amount"
+        );
+      }
+
+      await repository.reserveStock(
+        checkout.items,
+        session
+      );
+
+      const orderData = {
+        orderNumber: createOrderNumber(),
+
+        items: checkout.items.map(item => ({
+          productId: item.productId,
+          variantId: item.variantId,
+          sizeOptionId: item.sizeOptionId,
+
+          productName: item.productName,
+          image: item.image,
+          variantColor: item.variantColor,
+          selectedSize: item.selectedSize,
+          sku: item.sku,
+
+          countryCode: checkout.countryCode,
+          currency: checkout.currency,
+
+          quantity: item.quantity,
+          weightGrams: item.weightGrams,
+          totalWeightGrams: item.totalWeightGrams,
+
+          unitPriceAUD: item.unitPriceAUD,
+          unitPrice: item.unitPrice,
+
+          subtotalAUD: item.subtotalAUD,
+          subtotal: item.subtotal
+        })),
+
+        customerId: userId,
+
+        customerName:
+          checkout.address.fullName ||
+          checkout.user.name,
+
+        customerEmail:
+          checkout.user.email,
+
+        phone:
+          checkout.address.phone ||
+          checkout.user.phone ||
+          "",
+
+        addressId: checkout.address._id,
+
+        shippingAddress: {
+          fullName:
+            checkout.address.fullName,
+
+          phone:
+            checkout.address.phone,
+
+          addressLine1:
+            checkout.address.addressLine1,
+
+          addressLine2:
+            checkout.address.addressLine2 || "",
+
+          city:
+            checkout.address.city,
+
+          state:
+            checkout.address.state,
+
+          postalCode:
+            checkout.address.postalCode,
+
+          country:
+            checkout.country,
+
+          countryCode:
+            checkout.countryCode
+        },
+
+        country: checkout.country,
+
+        countryCode: checkout.countryCode,
+
+        city: checkout.address.city,
+
+        totalWeightGrams:
+          checkout.totalWeightGrams,
+
+        shippingSlab: {
+          ...checkout.shippingSlab,
+          additionalChargeAUD,
+          additionalCharge
+        },
+
+        baseCurrency:
+          checkout.baseCurrency,
+
+        currency:
+          checkout.currency,
+
+        exchangeRate:
+          checkout.exchangeRate,
+
+        exchangeRateDate:
+          checkout.exchangeRateDate,
+
+        exchangeRateFetchedAt:
+          checkout.exchangeRateFetchedAt,
+
+        subtotalAUD:
+          checkout.subtotalAUD,
+
+        subtotal:
+          checkout.subtotal,
+
+        shippingChargeAUD,
+        shippingCharge,
+
+        coupon: null,
+        couponRedemptionId: null,
+
+        discountAmountAUD: 0,
+        discountAmount: 0,
+
+        shippingDiscountAUD: 0,
+        shippingDiscount: 0,
+
+        totalDiscountAUD: 0,
+        totalDiscount: 0,
+
+        discountedSubtotalAUD:
+          checkout.subtotalAUD,
+
+        discountedSubtotal:
+          checkout.subtotal,
+
+        finalShippingChargeAUD:
+          shippingChargeAUD,
+
+        finalShippingCharge:
+          shippingCharge,
+
+        originalTotalAmountAUD:
+          totalAmountAUD,
+
+        originalTotalAmount:
+          totalAmount,
+
+        totalAmountAUD,
+        totalAmount,
+
+        paymentMethod: "cod",
+        paymentStatus: "pending",
+        status: "confirmed",
+
+        stockReserved: true,
+        stockReservationExpiresAt: null
+      };
+
+      createdOrder = await repository.createOrder(
+        orderData,
+        session
+      );
+
+      await repository.clearCart(
+        userId,
+        session
+      );
+    });
+
+    return createdOrder;
+  } finally {
+    await session.endSession();
+  }
+}
 
 module.exports = {
-  checkoutPreviewSchema,
-  createCheckoutSchema
+  buildCheckout,
+  previewCheckout,
+  buildCheckoutForStripe,
+  createCodOrder
 };
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\checkout\stripe.checkout.service.js
 ==================================================
-const mongoose = require("mongoose");
-const repository = require("./checkout.repository");
-const currencyService = require("../currency/currency.service");
-const PaymentTransaction = require("../../models/PaymentTransaction");
-const { getStripeClient } = require("../payment-transaction/stripe.client");
+const {
+  buildCheckoutForStripe
+} = require("./checkout.service");
 
-const BASE_CURRENCY = "AUD";
+const {
+  createOrder
+} = require("../orders/orders.service");
 
-function createError(message, statusCode = 400) {
-  return Object.assign(new Error(message), { statusCode });
-}
-
-function roundMoney(value) {
-  return Number(value.toFixed(2));
-}
-
-function toMinorUnits(amount) {
-  return Math.round(roundMoney(amount) * 100);
-}
+const {
+  createCheckoutSession
+} = require(
+  "../payment-transaction/payment.transactions.service"
+);
 
 async function createStripeCheckout(userId, data) {
-  const settings = await repository.findPaymentSettings();
-
-  if (!settings?.stripe?.enabled) {
-    throw createError("Stripe payments are currently unavailable", 400);
-  }
-
-  const checkout = await require("./checkout.service").buildCheckoutForStripe(
+  const checkout = await buildCheckoutForStripe(
     userId,
     data
   );
 
-  const { stripe } = await getStripeClient();
-  const currency = checkout.currency.toLowerCase();
+  const order = await createOrder({
+    customerId: userId,
 
-  const lineItems = checkout.items.map(item => ({
-    quantity: item.quantity,
-    price_data: {
-      currency,
-      unit_amount: toMinorUnits(item.unitPrice),
-      product_data: {
-        name: `${item.productName} - ${item.variantColor} - ${item.selectedSize}`,
-        images: item.image?.startsWith("https://") ? [item.image] : []
-      }
-    }
-  }));
+    addressId: checkout.address._id.toString(),
 
-  if (checkout.shippingCharge > 0) {
-    lineItems.push({
-      quantity: 1,
-      price_data: {
-        currency,
-        unit_amount: toMinorUnits(checkout.shippingCharge),
-        product_data: {
-          name: "Shipping"
-        }
-      }
-    });
-  }
+    countryCode: checkout.countryCode,
 
-  const stripeSession = await stripe.checkout.sessions.create({
-    mode: "payment",
-    payment_method_types: ["card"],
-    line_items: lineItems,
-    success_url: `${process.env.STRIPE_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: process.env.STRIPE_CANCEL_URL,
-    customer_email: checkout.user.email,
-    metadata: {
-      customerId: userId.toString()
-    }
+    currency: checkout.currency,
+
+    couponCode: data.couponCode || undefined,
+
+    items: checkout.items.map(item => ({
+      productId: item.productId.toString(),
+
+      variantId: item.variantId.toString(),
+
+      sizeOptionId: item.sizeOptionId.toString(),
+
+      quantity: item.quantity
+    }))
   });
 
-  const dbSession = await mongoose.startSession();
+  const payment = await createCheckoutSession(
+    order._id,
+    userId
+  );
 
-  let order;
-  let transaction;
+  return {
+    ...payment,
 
-  try {
-    await dbSession.withTransaction(async () => {
-      await repository.reserveStock(checkout.items, dbSession);
+    orderId: order._id,
 
-      const orderData = {
-        items: checkout.items,
-        customerId: userId,
-        customerName: checkout.user.name,
-        customerEmail: checkout.user.email,
-        phone: checkout.address.phone || checkout.user.phone || "",
-        addressId: checkout.address._id,
-        shippingAddress: {
-          fullName: checkout.address.fullName,
-          phone: checkout.address.phone,
-          addressLine1: checkout.address.addressLine1,
-          addressLine2: checkout.address.addressLine2,
-          city: checkout.address.city,
-          state: checkout.address.state,
-          postalCode: checkout.address.postalCode,
-          country: checkout.address.country
-        },
-        country: checkout.address.country,
-        city: checkout.address.city,
-        subtotalAUD: checkout.subtotalAUD,
-        shippingChargeAUD: checkout.shippingChargeAUD,
-        totalAmountAUD: checkout.totalAmountAUD,
-        exchangeRate: checkout.exchangeRate,
-        exchangeRateDate: checkout.rateData.rateDate,
-        exchangeRateFetchedAt: checkout.rateData.fetchedAt,
-        subtotal: checkout.subtotal,
-        shippingCharge: checkout.shippingCharge,
-        totalAmount: checkout.totalAmount,
-        currency: checkout.currency,
-        paymentMethod: "stripe",
-        paymentStatus: "pending",
-        status: "pending"
-      };
+    checkoutSessionId:
+      payment.checkoutSessionId ||
+      payment.sessionId,
 
-      const createdOrders = await repository.createOrder(
-        orderData,
-        dbSession
-      );
+    countryCode: order.countryCode,
 
-      order = createdOrders;
+    currency: order.currency,
 
-      const createdTransactions = await PaymentTransaction.create(
-        [{
-          orderId: order._id,
-          customerId: userId,
-          paymentMethod: "stripe",
-          transactionType: "payment",
-          status: "initiated",
-          amount: checkout.totalAmount,
-          currency: checkout.currency,
-          stripeCheckoutSessionId: stripeSession.id,
-          metadata: {
-            baseAmountAUD: checkout.totalAmountAUD,
-            exchangeRate: checkout.exchangeRate,
-            exchangeRateDate: checkout.rateData.rateDate
-          }
-        }],
-        { session: dbSession }
-      );
-
-      transaction = createdTransactions[0];
-
-      order.paymentTransactionId = transaction._id;
-      await order.save({ session: dbSession });
-
-      await repository.clearCart(userId, dbSession);
-    });
-
-    await stripe.checkout.sessions.update(stripeSession.id, {
-      metadata: {
-        orderId: order._id.toString(),
-        transactionId: transaction._id.toString(),
-        customerId: userId.toString()
-      }
-    });
-
-    return {
-      orderId: order._id,
-      transactionId: transaction._id,
-      checkoutSessionId: stripeSession.id,
-      checkoutUrl: stripeSession.url,
-      currency: checkout.currency,
-      amount: checkout.totalAmount
-    };
-  } catch (error) {
-    try {
-      await stripe.checkout.sessions.expire(stripeSession.id);
-    } catch (expireError) {
-      console.error("Could not expire unused Stripe session:", expireError.message);
-    }
-
-    throw error;
-  } finally {
-    await dbSession.endSession();
-  }
+    amount: order.totalAmount
+  };
 }
 
-module.exports = { createStripeCheckout };
+module.exports = {
+  createStripeCheckout
+};
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\coupons\coupons.calculator.js
@@ -5698,6 +6764,10 @@ const {
 } = require("../../utils/money");
 
 const {
+  getMarketAvailability
+} = require("../../utils/market");
+
+const {
   getCurrencyRates
 } = require("../currency/currency.service");
 
@@ -5735,6 +6805,10 @@ function escapeRegex(value) {
 }
 
 function mergeCartItems(items) {
+  if (!Array.isArray(items) || !items.length) {
+    throw makeError("Your cart is empty");
+  }
+
   const merged = new Map();
 
   for (const item of items) {
@@ -5750,7 +6824,8 @@ function mergeCartItems(items) {
 
     if (
       !Number.isSafeInteger(quantity) ||
-      quantity < 1
+      quantity < 1 ||
+      quantity > 100
     ) {
       throw makeError(
         "Invalid product quantity"
@@ -5771,14 +6846,8 @@ function mergeCartItems(items) {
 
   const result = [...merged.values()];
 
-  if (!result.length) {
-    throw makeError("Your cart is empty");
-  }
-
   if (
-    result.some(item =>
-      item.quantity > 100
-    )
+    result.some(item => item.quantity > 100)
   ) {
     throw makeError(
       "Maximum quantity per product size is 100"
@@ -5792,6 +6861,12 @@ async function getCountryConfiguration(
   country,
   session = null
 ) {
+  const value = String(country || "").trim();
+
+  if (!value) {
+    throw makeError("Country is required");
+  }
+
   const countryConfig = await withSession(
     ShippingRate.findOne({
       isActive: true,
@@ -5799,13 +6874,12 @@ async function getCountryConfiguration(
       $or: [
         {
           country: new RegExp(
-            `^${escapeRegex(country)}$`,
+            `^${escapeRegex(value)}$`,
             "i"
           )
         },
         {
-          countryCode:
-            String(country).toUpperCase()
+          countryCode: value.toUpperCase()
         }
       ]
     }),
@@ -5848,8 +6922,7 @@ async function getProductCategoryIds(
     let category;
 
     if (categoryCache.has(categoryId)) {
-      category =
-        categoryCache.get(categoryId);
+      category = categoryCache.get(categoryId);
     } else {
       category = await withSession(
         Category.findById(categoryId)
@@ -5874,10 +6947,36 @@ async function getProductCategoryIds(
 
 async function getCartItems({
   items,
+  countryCode,
   currency,
   exchangeRate,
   session = null
 }) {
+  const selectedCountryCode = String(
+    countryCode || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(selectedCountryCode)) {
+    throw makeError(
+      "A valid market country is required"
+    );
+  }
+
+  const selectedCurrency =
+    normalizeCurrency(currency);
+
+  const rate = Number(exchangeRate);
+
+  if (
+    !Number.isFinite(rate) ||
+    rate <= 0
+  ) {
+    throw makeError(
+      "Invalid exchange rate",
+      503
+    );
+  }
+
   const requestedItems =
     mergeCartItems(items);
 
@@ -5899,6 +6998,13 @@ async function getCartItems({
       throw makeError(
         "A selected product is no longer available",
         404
+      );
+    }
+
+    if (product.isSoldOut === true) {
+      throw makeError(
+        `${product.name} is sold out`,
+        409
       );
     }
 
@@ -5929,16 +7035,66 @@ async function getCartItems({
       );
     }
 
-    if (
-      Number(size.stock) < item.quantity
-    ) {
+    const availability =
+      getMarketAvailability(
+        size,
+        selectedCountryCode
+      );
+
+    if (!availability.isAvailable) {
       throw makeError(
-        `Insufficient stock for ${product.name}`,
+        `${product.name} is unavailable in the selected country`,
         409
       );
     }
 
-    const price = Number(size.price);
+    if (
+      availability.currency !==
+      selectedCurrency
+    ) {
+      throw makeError(
+        `Invalid market currency for ${product.name}`,
+        409
+      );
+    }
+
+    const stock = Number(
+      availability.stock
+    );
+
+    if (
+      !Number.isSafeInteger(stock) ||
+      stock < 0
+    ) {
+      throw makeError(
+        `Invalid inventory for ${product.name}`,
+        409
+      );
+    }
+
+    if (
+      availability.isSoldOut ||
+      stock < item.quantity
+    ) {
+      throw makeError(
+        `Insufficient stock for ${product.name}. Only ${stock} available in ${selectedCountryCode}`,
+        409
+      );
+    }
+
+    if (
+      availability.price === null ||
+      availability.price === undefined
+    ) {
+      throw makeError(
+        `Regional price is not configured for ${product.name}`,
+        409
+      );
+    }
+
+    const price = Number(
+      availability.price
+    );
 
     const weightGrams = Number(
       size.weightGrams
@@ -5949,7 +7105,7 @@ async function getCartItems({
       price < 0
     ) {
       throw makeError(
-        `Invalid price for ${product.name}`
+        `Invalid regional price for ${product.name}`
       );
     }
 
@@ -5962,30 +7118,27 @@ async function getCartItems({
       );
     }
 
-    const unitPriceAUD = roundMoney(
+    const unitPrice = roundMoney(
       price,
-      BASE_CURRENCY
+      selectedCurrency
     );
-
-    const unitPrice = convertMoney(
-      unitPriceAUD,
-      exchangeRate,
-      currency
-    );
-
-    const subtotalAUD =
-      calculateItemSubtotal(
-        unitPriceAUD,
-        item.quantity,
-        BASE_CURRENCY
-      );
 
     const subtotal =
       calculateItemSubtotal(
         unitPrice,
         item.quantity,
-        currency
+        selectedCurrency
       );
+
+    const unitPriceAUD = roundMoney(
+      unitPrice / rate,
+      BASE_CURRENCY
+    );
+
+    const subtotalAUD = roundMoney(
+      subtotal / rate,
+      BASE_CURRENCY
+    );
 
     const categoryIds =
       await getProductCategoryIds(
@@ -6003,6 +7156,7 @@ async function getCartItems({
       productId: product._id,
       variantId: variant._id,
       sizeOptionId: size._id,
+
       productName: product.name,
 
       categoryId: product.categoryId,
@@ -6013,12 +7167,24 @@ async function getCartItems({
       sku: size.sku || "",
       image: variant.images?.[0] || "",
 
+      countryCode: selectedCountryCode,
+      currency: selectedCurrency,
+
       quantity: item.quantity,
+
+      stock,
+
+      compareAtPrice:
+        availability.compareAtPrice,
+
       weightGrams,
-      totalWeightGrams: itemWeightGrams,
+
+      totalWeightGrams:
+        itemWeightGrams,
 
       unitPriceAUD,
       unitPrice,
+
       subtotalAUD,
       subtotal
     });
@@ -6026,6 +7192,7 @@ async function getCartItems({
 
   return {
     items: cartItems,
+
     totalWeightGrams:
       Math.ceil(totalWeightGrams)
   };
@@ -6049,7 +7216,7 @@ function calculateCartShipping({
     ? cityConfig.weightSlabs
     : countryConfig.weightSlabs;
 
-  const slab = slabs.find(entry =>
+  const slab = (slabs || []).find(entry =>
     totalWeightGrams >
       Number(entry.minWeightGrams) &&
     totalWeightGrams <=
@@ -6112,6 +7279,7 @@ function calculateCartShipping({
 async function buildCartPricing({
   items,
   country,
+  countryCode,
   city = "",
   currency = BASE_CURRENCY,
   session = null
@@ -6121,9 +7289,38 @@ async function buildCartPricing({
 
   const countryConfig =
     await getCountryConfiguration(
-      country,
+      country || countryCode,
       session
     );
+
+  const selectedCountryCode = String(
+    countryConfig.countryCode
+  ).trim().toUpperCase();
+
+  if (
+    countryCode &&
+    String(countryCode).trim().toUpperCase() !==
+      selectedCountryCode
+  ) {
+    throw makeError(
+      "Selected market does not match the delivery country",
+      409
+    );
+  }
+
+  const configuredCurrency =
+    normalizeCurrency(
+      countryConfig.currency
+    );
+
+  if (
+    configuredCurrency !== selectedCurrency
+  ) {
+    throw makeError(
+      "Selected currency does not match the delivery country",
+      409
+    );
+  }
 
   const currencyData =
     await getCurrencyRates(
@@ -6167,7 +7364,13 @@ async function buildCartPricing({
 
   const cart = await getCartItems({
     items,
-    currency: selectedCurrency,
+
+    countryCode:
+      selectedCountryCode,
+
+    currency:
+      selectedCurrency,
+
     exchangeRate,
     session
   });
@@ -6180,7 +7383,9 @@ async function buildCartPricing({
       totalWeightGrams:
         cart.totalWeightGrams,
 
-      currency: selectedCurrency,
+      currency:
+        selectedCurrency,
+
       exchangeRate
     });
 
@@ -6216,7 +7421,9 @@ async function buildCartPricing({
 
   return {
     baseCurrency: BASE_CURRENCY,
+
     currency: selectedCurrency,
+
     exchangeRate,
 
     exchangeRateDate:
@@ -6228,8 +7435,12 @@ async function buildCartPricing({
     isStale:
       currencyData.isStale ?? false,
 
-    country: countryConfig.country,
-    countryCode: countryConfig.countryCode,
+    country:
+      countryConfig.country,
+
+    countryCode:
+      selectedCountryCode,
+
     city,
 
     items: cart.items,
@@ -6256,9 +7467,16 @@ async function validateCartCoupon(
 
   const pricing = await buildCartPricing({
     items: parsed.items,
+
     country: parsed.country,
+
+    countryCode:
+      parsed.countryCode,
+
     city: parsed.city,
-    currency: parsed.currency
+
+    currency:
+      parsed.currency
   });
 
   const {
@@ -6266,7 +7484,9 @@ async function validateCartCoupon(
     calculation
   } = await evaluateCoupon({
     code: parsed.code,
+
     customerId,
+
     items: pricing.items,
 
     shippingChargeAUD:
@@ -6275,7 +7495,8 @@ async function validateCartCoupon(
     shippingCharge:
       pricing.shippingCharge,
 
-    currency: pricing.currency,
+    currency:
+      pricing.currency,
 
     exchangeRate:
       pricing.exchangeRate
@@ -6286,9 +7507,13 @@ async function validateCartCoupon(
 
     coupon: {
       id: coupon._id,
+
       code: coupon.code,
+
       name: coupon.name,
-      description: coupon.description,
+
+      description:
+        coupon.description,
 
       discountType:
         coupon.discountType,
@@ -6297,7 +7522,8 @@ async function validateCartCoupon(
         coupon.discountAmount,
 
       baseCurrency:
-        coupon.baseCurrency || BASE_CURRENCY
+        coupon.baseCurrency ||
+        BASE_CURRENCY
     },
 
     ...calculation,
@@ -6317,9 +7543,20 @@ async function validateCartCoupon(
     isStale:
       pricing.isStale,
 
-    country: pricing.country,
-    countryCode: pricing.countryCode,
-    city: pricing.city,
+    country:
+      pricing.country,
+
+    countryCode:
+      pricing.countryCode,
+
+    currency:
+      pricing.currency,
+
+    exchangeRate:
+      pricing.exchangeRate,
+
+    city:
+      pricing.city,
 
     totalWeightGrams:
       pricing.totalWeightGrams,
@@ -6355,13 +7592,32 @@ const {
 const objectIdSchema = z
   .string()
   .trim()
-  .regex(/^[a-fA-F0-9]{24}$/, "Invalid ID")
-  .transform(value => value.toLowerCase());
+  .regex(
+    /^[a-fA-F0-9]{24}$/,
+    "Invalid ID"
+  )
+  .transform(
+    value => value.toLowerCase()
+  );
+
+const countryCodeSchema = z
+  .string()
+  .trim()
+  .transform(
+    value => value.toUpperCase()
+  )
+  .refine(
+    value => /^[A-Z]{2}$/.test(value),
+    "Invalid country code"
+  );
 
 const cartItemSchema = z.object({
   productId: objectIdSchema,
+
   variantId: objectIdSchema,
+
   sizeOptionId: objectIdSchema,
+
   quantity: z.coerce
     .number()
     .int()
@@ -6372,12 +7628,16 @@ const cartItemSchema = z.object({
 const validateCartCouponSchema = z.object({
   code: couponCodeSchema,
 
-  currency: currencyCodeSchema.default("AUD"),
+  currency:
+    currencyCodeSchema.default("AUD"),
 
   country: z.string()
     .trim()
     .min(2)
     .max(100),
+
+  countryCode:
+    countryCodeSchema.optional(),
 
   city: z.string()
     .trim()
@@ -8905,30 +10165,75 @@ const service = require("./inventory.service");
 function handleError(res, error) {
   const status =
     error.statusCode ||
-    (error.name === "ValidationError" || error.name === "CastError"
-      ? 400
-      : 500);
+    (
+      error.name === "ValidationError" ||
+      error.name === "CastError"
+        ? 400
+        : 500
+    );
+
+  if (status === 500) {
+    console.error("INVENTORY API ERROR:", error);
+  }
 
   return res.status(status).json({
     success: false,
     message:
-      status === 500 ? "Internal server error" : error.message,
+      status === 500
+        ? "Internal server error"
+        : error.message
   });
 }
 
 async function adjustStock(req, res) {
   try {
     const result = await service.adjustStock({
-      ...req.body,
       variantId: req.params.variantId,
       sizeOptionId: req.params.sizeOptionId,
-      performedBy: req.user?.id || req.user?._id,
+      countryCode: req.body.countryCode,
+      action: req.body.action,
+      quantity: req.body.quantity,
+      reason: req.body.reason,
+      performedBy:
+        req.admin?.id ||
+        req.admin?._id ||
+        null
     });
 
     return res.json({
       success: true,
-      message: "Inventory updated successfully",
-      data: result,
+      message: "Market inventory updated successfully",
+      data: result
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function listInventory(req, res) {
+  try {
+    const result = await service.listInventory(
+      req.query
+    );
+
+    return res.json({
+      success: true,
+      data: result
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+}
+
+async function getSummary(req, res) {
+  try {
+    const result = await service.getSummary(
+      req.query
+    );
+
+    return res.json({
+      success: true,
+      data: result
     });
   } catch (error) {
     return handleError(res, error);
@@ -8937,11 +10242,13 @@ async function adjustStock(req, res) {
 
 async function getHistory(req, res) {
   try {
-    const result = await service.getHistory(req.query);
+    const result = await service.getHistory(
+      req.query
+    );
 
     return res.json({
       success: true,
-      data: result,
+      data: result
     });
   } catch (error) {
     return handleError(res, error);
@@ -8950,26 +10257,47 @@ async function getHistory(req, res) {
 
 module.exports = {
   adjustStock,
-  getHistory,
+  listInventory,
+  getSummary,
+  getHistory
 };
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\inventory\inventory.routes.js
 ==================================================
 const express = require("express");
-const controller = require("./inventory.controller");
-const { requireAdmin } = require("../../middleware/auth");
+
+const controller = require(
+  "./inventory.controller"
+);
+
+const {
+  requireAdmin
+} = require("../../middleware/auth");
 
 const router = express.Router();
 
 router.use(requireAdmin);
 
+router.get(
+  "/",
+  controller.listInventory
+);
+
+router.get(
+  "/summary",
+  controller.getSummary
+);
+
+router.get(
+  "/history",
+  controller.getHistory
+);
+
 router.patch(
   "/:variantId/:sizeOptionId/adjust",
   controller.adjustStock
 );
-
-router.get("/history", controller.getHistory);
 
 module.exports = router;
 
@@ -8977,146 +10305,257 @@ module.exports = router;
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\inventory\inventory.service.js
 ==================================================
 const mongoose = require("mongoose");
+
 const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
 const InventoryLog = require("../../models/InventoryLogs");
 
+const {
+  normalizeCountryCode,
+  resolveMarket,
+  getConfiguredMarkets,
+  getSizeMarket,
+  getTotalStock
+} = require("../../utils/market");
+
+function makeError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function normalize(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function validateId(value, label) {
+  if (!mongoose.isValidObjectId(value)) {
+    throw makeError(`Invalid ${label}`);
+  }
+}
+
+function getPagination(query = {}) {
+  return {
+    page: Math.max(
+      1,
+      Number.parseInt(query.page, 10) || 1
+    ),
+    limit: Math.min(
+      100,
+      Math.max(
+        1,
+        Number.parseInt(query.limit, 10) || 20
+      )
+    )
+  };
+}
+
+function getLowStockThreshold(query = {}) {
+  if (
+    query.lowStockThreshold === undefined ||
+    query.lowStockThreshold === ""
+  ) {
+    return 5;
+  }
+
+  const threshold = Number(query.lowStockThreshold);
+
+  if (
+    !Number.isSafeInteger(threshold) ||
+    threshold < 0
+  ) {
+    throw makeError("Invalid low stock threshold");
+  }
+
+  return threshold;
+}
+
+function getStockStatus(
+  configured,
+  active,
+  stock,
+  threshold
+) {
+  if (!configured) return "unavailable";
+  if (!active) return "inactive";
+  if (stock === 0) return "out_of_stock";
+  if (stock <= threshold) return "low_stock";
+
+  return "in_stock";
+}
+
 async function adjustStock({
   variantId,
   sizeOptionId,
+  countryCode,
   action,
   quantity,
   reason,
-  performedBy,
+  performedBy
 }) {
-  if (
-    !mongoose.isValidObjectId(variantId) ||
-    !mongoose.isValidObjectId(sizeOptionId)
-  ) {
-    const error = new Error("Invalid variant or size ID");
-    error.statusCode = 400;
-    throw error;
+  validateId(variantId, "variant ID");
+  validateId(sizeOptionId, "size option ID");
+
+  const code = normalizeCountryCode(countryCode);
+
+  if (!/^[A-Z]{2}$/.test(code)) {
+    throw makeError("Country code is required");
   }
 
   if (!["increase", "decrease", "set"].includes(action)) {
-    const error = new Error("Invalid stock adjustment action");
-    error.statusCode = 400;
-    throw error;
+    throw makeError("Invalid stock adjustment action");
+  }
+
+  if (
+    quantity === null ||
+    quantity === undefined ||
+    typeof quantity === "boolean" ||
+    String(quantity).trim() === ""
+  ) {
+    throw makeError("Stock quantity is required");
   }
 
   const amount = Number(quantity);
 
-  if (!Number.isFinite(amount) || amount < 0) {
-    const error = new Error("Quantity must be a valid non-negative number");
-    error.statusCode = 400;
-    throw error;
-  }
-
-  if (!Number.isInteger(amount)) {
-    const error = new Error("Stock quantity must be a whole number");
-    error.statusCode = 400;
-    throw error;
+  if (
+    !Number.isSafeInteger(amount) ||
+    amount < 0
+  ) {
+    throw makeError(
+      "Quantity must be a non-negative whole number"
+    );
   }
 
   if (action !== "set" && amount <= 0) {
-    const error = new Error("Increase and decrease quantities must be greater than zero");
-    error.statusCode = 400;
-    throw error;
+    throw makeError(
+      "Increase and decrease quantities must be greater than zero"
+    );
   }
 
-  if (!String(reason || "").trim()) {
-    const error = new Error("Adjustment reason is required");
-    error.statusCode = 400;
-    throw error;
+  const adjustmentReason = String(reason || "").trim();
+
+  if (!adjustmentReason) {
+    throw makeError("Adjustment reason is required");
+  }
+
+  if (adjustmentReason.length > 500) {
+    throw makeError(
+      "Adjustment reason cannot exceed 500 characters"
+    );
   }
 
   const session = await mongoose.startSession();
+
   let result;
 
   try {
     await session.withTransaction(async () => {
-      const variant = await ProductVariant.findOne({
-        _id: variantId,
-        isActive: true,
-      }).session(session);
+      const configuredMarket = await resolveMarket(
+        code,
+        session
+      );
+
+      const variant = await ProductVariant.findById(
+        variantId
+      ).session(session);
 
       if (!variant) {
-        const error = new Error("Product variant not found");
-        error.statusCode = 404;
-        throw error;
+        throw makeError(
+          "Product variant not found",
+          404
+        );
       }
 
-      const sizeOption = variant.sizes.id(sizeOptionId);
+      const sizeOption = variant.sizes.id(
+        sizeOptionId
+      );
 
       if (!sizeOption) {
-        const error = new Error("Product size option not found");
-        error.statusCode = 404;
-        throw error;
+        throw makeError(
+          "Product size option not found",
+          404
+        );
       }
 
-      const previousStock = Number(sizeOption.stock || 0);
+      const market = getSizeMarket(
+        sizeOption,
+        code
+      );
+
+      if (!market) {
+        throw makeError(
+          "Configure the product price for this country before adjusting stock"
+        );
+      }
+
+      if (
+        market.currency !== configuredMarket.currency
+      ) {
+        throw makeError(
+          "Product market currency does not match the configured country currency"
+        );
+      }
+
+      const previousStock = Number(market.stock);
+
+      if (
+        !Number.isSafeInteger(previousStock) ||
+        previousStock < 0
+      ) {
+        throw makeError(
+          "Existing market stock is invalid",
+          409
+        );
+      }
 
       let newStock;
 
-      if (action === "increase") {
-        newStock = previousStock + amount;
-      } else if (action === "decrease") {
-        newStock = previousStock - amount;
-      } else {
-        newStock = amount;
+      switch (action) {
+        case "increase":
+          newStock = previousStock + amount;
+          break;
+
+        case "decrease":
+          newStock = previousStock - amount;
+          break;
+
+        case "set":
+          newStock = amount;
+          break;
       }
 
-      if (newStock < 0) {
-        const error = new Error("Insufficient stock for this adjustment");
-        error.statusCode = 400;
-        throw error;
+      if (
+        !Number.isSafeInteger(newStock) ||
+        newStock < 0
+      ) {
+        throw makeError(
+          "Insufficient stock or invalid resulting quantity"
+        );
       }
 
-      const update =
-        action === "set"
-          ? { $set: { "sizes.$.stock": newStock } }
-          : {
-              $inc: {
-                "sizes.$.stock": action === "increase" ? amount : -amount,
-              },
-            };
-
-      const stockFilter = {
-        _id: variantId,
-        "sizes._id": sizeOptionId,
-      };
-
-      if (action === "decrease") {
-        stockFilter.sizes = {
-          $elemMatch: {
-            _id: sizeOptionId,
-            stock: { $gte: amount },
-          },
-        };
-        delete stockFilter["sizes._id"];
-      }
-
-      const updatedVariant = await ProductVariant.findOneAndUpdate(
-        stockFilter,
-        update,
-        {
-          new: true,
-          runValidators: true,
-          session,
-        }
-      );
-
-      if (!updatedVariant) {
-        const error = new Error("Stock could not be updated. Please refresh and try again.");
-        error.statusCode = 409;
-        throw error;
-      }
-
-      const product = await Product.findById(variant.productId)
+      const product = await Product.findById(
+        variant.productId
+      )
         .select("name")
         .session(session);
 
-      const quantityChange = newStock - previousStock;
+      if (!product) {
+        throw makeError("Product not found", 404);
+      }
+
+      market.stock = newStock;
+
+      const totalStock = getTotalStock(sizeOption);
+
+      if (!Number.isSafeInteger(totalStock)) {
+        throw makeError(
+          "Total stock exceeds the supported quantity"
+        );
+      }
+
+      sizeOption.stock = totalStock;
+
+      await variant.save({ session });
 
       const [log] = await InventoryLog.create(
         [
@@ -9124,24 +10563,37 @@ async function adjustStock({
             productId: variant.productId,
             variantId: variant._id,
             sizeOptionId: sizeOption._id,
-            productName: product?.name || "",
+            productName: product.name,
             color: variant.color,
             size: sizeOption.size,
             sku: sizeOption.sku || "",
+            countryCode: code,
+            country: configuredMarket.country,
+            currency: configuredMarket.currency,
             action,
-            quantityChange,
+            quantityChange: newStock - previousStock,
             previousStock,
             newStock,
-            reason: String(reason).trim(),
+            reason: adjustmentReason,
             performedBy: performedBy || null,
-          },
+            source: "manual"
+          }
         ],
         { session }
       );
 
       result = {
-        log,
+        productId: variant.productId,
+        variantId: variant._id,
+        sizeOptionId: sizeOption._id,
+        countryCode: code,
+        country: configuredMarket.country,
+        currency: configuredMarket.currency,
+        price: market.price,
+        previousStock,
         stock: newStock,
+        totalStock,
+        log
       };
     });
   } finally {
@@ -9151,21 +10603,515 @@ async function adjustStock({
   return result;
 }
 
-async function getHistory(query = {}) {
-  const page = Math.max(1, Number.parseInt(query.page, 10) || 1);
-  const limit = Math.min(
-    100,
-    Math.max(1, Number.parseInt(query.limit, 10) || 20)
+async function buildInventoryRows(query = {}) {
+  const threshold = getLowStockThreshold(query);
+
+  const selectedCountry = query.countryCode
+    ? normalizeCountryCode(query.countryCode)
+    : "";
+
+  const configuredMarkets = selectedCountry
+    ? [await resolveMarket(selectedCountry)]
+    : await getConfiguredMarkets();
+
+  const productFilter = {};
+
+  if (query.productId) {
+    validateId(query.productId, "product ID");
+    productFilter._id = query.productId;
+  }
+
+  if (query.categoryId) {
+    validateId(query.categoryId, "category ID");
+
+    productFilter.$or = [
+      { categoryId: query.categoryId },
+      { subcategoryIds: query.categoryId }
+    ];
+  }
+
+  const products = await Product.find(productFilter)
+    .select(
+      "name slug categoryId subcategoryIds isActive isSoldOut"
+    )
+    .lean();
+
+  const productMap = new Map(
+    products.map(product => [
+      String(product._id),
+      product
+    ])
   );
+
+  const variantFilter = {
+    productId: {
+      $in: products.map(product => product._id)
+    }
+  };
+
+  if (query.variantId) {
+    validateId(query.variantId, "variant ID");
+    variantFilter._id = query.variantId;
+  }
+
+  if (query.sizeOptionId) {
+    validateId(
+      query.sizeOptionId,
+      "size option ID"
+    );
+
+    variantFilter["sizes._id"] =
+      query.sizeOptionId;
+  }
+
+  const variants = await ProductVariant.find(
+    variantFilter
+  ).lean();
+
+  const search = normalize(query.search);
+  const colorFilter = normalize(query.color);
+  const sizeFilter = normalize(query.size);
+
+  const rows = [];
+
+  for (const variant of variants) {
+    const product = productMap.get(
+      String(variant.productId)
+    );
+
+    if (!product) continue;
+
+    if (
+      colorFilter &&
+      normalize(variant.color) !== colorFilter
+    ) {
+      continue;
+    }
+
+    for (const size of variant.sizes || []) {
+      if (
+        query.sizeOptionId &&
+        String(size._id) !== String(query.sizeOptionId)
+      ) {
+        continue;
+      }
+
+      if (
+        sizeFilter &&
+        normalize(size.size) !== sizeFilter
+      ) {
+        continue;
+      }
+
+      if (search) {
+        const searchableText = [
+          product.name,
+          product.slug,
+          variant.color,
+          size.size,
+          size.sku
+        ]
+          .map(normalize)
+          .join(" ");
+
+        if (!searchableText.includes(search)) {
+          continue;
+        }
+      }
+
+      for (const country of configuredMarkets) {
+        const market = getSizeMarket(
+          size,
+          country.countryCode
+        );
+
+        const configured = Boolean(
+          market &&
+          market.currency === country.currency &&
+          Number.isFinite(market.price) &&
+          market.price >= 0
+        );
+
+        const active =
+          configured &&
+          product.isActive !== false &&
+          variant.isActive !== false &&
+          size.isActive !== false &&
+          market.isActive !== false;
+
+        const stock = configured
+          ? Number(market.stock || 0)
+          : 0;
+
+        const price = configured
+          ? market.price
+          : null;
+
+        const status = getStockStatus(
+          configured,
+          active,
+          stock,
+          threshold
+        );
+
+        rows.push({
+          productId: product._id,
+          productName: product.name,
+          slug: product.slug,
+          categoryId: product.categoryId,
+          variantId: variant._id,
+          sizeOptionId: size._id,
+          color: variant.color,
+          size: size.size,
+          sku: size.sku || "",
+          image: variant.images?.[0] || "",
+          weightGrams: size.weightGrams,
+          countryCode: country.countryCode,
+          country: country.country,
+          currency: country.currency,
+          price,
+          compareAtPrice: configured
+            ? market.compareAtPrice ?? null
+            : null,
+          stock,
+          totalStock: getTotalStock(size),
+          isConfigured: configured,
+          isActive: active,
+          isAvailable:
+            active && product.isSoldOut !== true,
+          isSoldOut:
+            active &&
+            (
+              stock === 0 ||
+              product.isSoldOut === true
+            ),
+          status,
+          inventoryValue: configured
+            ? stock * price
+            : 0,
+          updatedAt: variant.updatedAt
+        });
+      }
+    }
+  }
+
+  return {
+    rows,
+    countries: configuredMarkets,
+    lowStockThreshold: threshold
+  };
+}
+
+function summarizeRows(rows, countries) {
+  const countryMap = new Map(
+    countries.map(country => [
+      country.countryCode,
+      {
+        countryCode: country.countryCode,
+        country: country.country,
+        currency: country.currency,
+        totalStock: 0,
+        availableStock: 0,
+        totalItems: 0,
+        configuredItems: 0,
+        unavailableItems: 0,
+        inactiveItems: 0,
+        inStockItems: 0,
+        lowStockItems: 0,
+        outOfStockItems: 0,
+        inventoryValue: 0
+      }
+    ])
+  );
+
+  const summary = {
+    totalProducts: new Set(
+      rows.map(row => String(row.productId))
+    ).size,
+    totalVariants: new Set(
+      rows.map(row => String(row.variantId))
+    ).size,
+    totalSizeOptions: new Set(
+      rows.map(row => String(row.sizeOptionId))
+    ).size,
+    totalItems: rows.length,
+    totalStock: 0,
+    availableStock: 0,
+    configuredItems: 0,
+    unavailableItems: 0,
+    inactiveItems: 0,
+    inStockItems: 0,
+    lowStockItems: 0,
+    outOfStockItems: 0
+  };
+
+  for (const row of rows) {
+    const country = countryMap.get(
+      row.countryCode
+    );
+
+    summary.totalStock += row.stock;
+    country.totalStock += row.stock;
+    country.totalItems++;
+
+    if (row.isAvailable) {
+      summary.availableStock += row.stock;
+      country.availableStock += row.stock;
+    }
+
+    if (row.isConfigured) {
+      summary.configuredItems++;
+      country.configuredItems++;
+    }
+
+    switch (row.status) {
+      case "unavailable":
+        summary.unavailableItems++;
+        country.unavailableItems++;
+        break;
+
+      case "inactive":
+        summary.inactiveItems++;
+        country.inactiveItems++;
+        break;
+
+      case "out_of_stock":
+        summary.outOfStockItems++;
+        country.outOfStockItems++;
+        break;
+
+      case "low_stock":
+        summary.lowStockItems++;
+        country.lowStockItems++;
+        break;
+
+      case "in_stock":
+        summary.inStockItems++;
+        country.inStockItems++;
+        break;
+    }
+
+    country.inventoryValue += row.inventoryValue;
+  }
+
+  return {
+    ...summary,
+    countries: [...countryMap.values()].map(country => ({
+      ...country,
+      inventoryValue: Number(
+        country.inventoryValue.toFixed(2)
+      )
+    }))
+  };
+}
+
+async function listInventory(query = {}) {
+  const { page, limit } = getPagination(query);
+
+  const {
+    rows,
+    countries,
+    lowStockThreshold
+  } = await buildInventoryRows(query);
+
+  const summary = summarizeRows(rows, countries);
+
+  const allowedStatuses = [
+    "unavailable",
+    "inactive",
+    "out_of_stock",
+    "low_stock",
+    "in_stock"
+  ];
+
+  const status = normalize(query.status);
+
+  if (
+    status &&
+    status !== "all" &&
+    !allowedStatuses.includes(status)
+  ) {
+    throw makeError("Invalid inventory status");
+  }
+
+  let filtered = rows;
+
+  if (status && status !== "all") {
+    filtered = filtered.filter(
+      row => row.status === status
+    );
+  }
+
+  if (query.configured !== undefined) {
+    const configured =
+      String(query.configured) === "true";
+
+    filtered = filtered.filter(
+      row => row.isConfigured === configured
+    );
+  }
+
+  const compareNames = (a, b) =>
+    a.productName.localeCompare(
+      b.productName,
+      undefined,
+      { sensitivity: "base" }
+    );
+
+  switch (query.sort) {
+    case "stock-asc":
+      filtered.sort(
+        (a, b) =>
+          a.stock - b.stock ||
+          compareNames(a, b)
+      );
+      break;
+
+    case "stock-desc":
+      filtered.sort(
+        (a, b) =>
+          b.stock - a.stock ||
+          compareNames(a, b)
+      );
+      break;
+
+    case "name-desc":
+      filtered.sort(
+        (a, b) => compareNames(b, a)
+      );
+      break;
+
+    case "updated":
+      filtered.sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() -
+          new Date(a.updatedAt).getTime()
+      );
+      break;
+
+    case "name-asc":
+    default:
+      filtered.sort(compareNames);
+      break;
+  }
+
+  const total = filtered.length;
+  const skip = (page - 1) * limit;
+
+  return {
+    items: filtered.slice(skip, skip + limit),
+    countries,
+    summary,
+    lowStockThreshold,
+    page,
+    limit,
+    total,
+    pages: Math.ceil(total / limit),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit)
+    }
+  };
+}
+
+async function getSummary(query = {}) {
+  const {
+    rows,
+    countries,
+    lowStockThreshold
+  } = await buildInventoryRows(query);
+
+  return {
+    ...summarizeRows(rows, countries),
+    lowStockThreshold
+  };
+}
+
+async function getHistory(query = {}) {
+  const { page, limit } = getPagination(query);
 
   const filter = {};
 
-  if (query.productId && mongoose.isValidObjectId(query.productId)) {
-    filter.productId = query.productId;
+  for (const field of [
+    "productId",
+    "variantId",
+    "sizeOptionId",
+    "orderId"
+  ]) {
+    if (query[field]) {
+      validateId(query[field], field);
+      filter[field] = query[field];
+    }
   }
 
-  if (query.variantId && mongoose.isValidObjectId(query.variantId)) {
-    filter.variantId = query.variantId;
+  if (query.countryCode) {
+    const countryCode = normalizeCountryCode(
+      query.countryCode
+    );
+
+    if (!/^[A-Z]{2}$/.test(countryCode)) {
+      throw makeError("Invalid country code");
+    }
+
+    filter.countryCode = countryCode;
+  }
+
+  if (query.action) {
+    if (
+      !["increase", "decrease", "set"]
+        .includes(query.action)
+    ) {
+      throw makeError("Invalid inventory action");
+    }
+
+    filter.action = query.action;
+  }
+
+  if (query.source) {
+    if (
+      ![
+        "manual",
+        "order",
+        "cancellation",
+        "expiry",
+        "migration"
+      ].includes(query.source)
+    ) {
+      throw makeError("Invalid inventory source");
+    }
+
+    filter.source = query.source;
+  }
+
+  if (query.from || query.to) {
+    filter.createdAt = {};
+
+    if (query.from) {
+      const from = new Date(query.from);
+
+      if (Number.isNaN(from.getTime())) {
+        throw makeError("Invalid start date");
+      }
+
+      filter.createdAt.$gte = from;
+    }
+
+    if (query.to) {
+      const to = new Date(query.to);
+
+      if (Number.isNaN(to.getTime())) {
+        throw makeError("Invalid end date");
+      }
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        filter.createdAt.$lt = to;
+      } else {
+        filter.createdAt.$lte = to;
+      }
+    }
   }
 
   const [logs, total] = await Promise.all([
@@ -9176,7 +11122,7 @@ async function getHistory(query = {}) {
       .populate("productId", "name slug")
       .lean(),
 
-    InventoryLog.countDocuments(filter),
+    InventoryLog.countDocuments(filter)
   ]);
 
   return {
@@ -9184,13 +11130,15 @@ async function getHistory(query = {}) {
     page,
     limit,
     total,
-    pages: Math.ceil(total / limit),
+    pages: Math.ceil(total / limit)
   };
 }
 
 module.exports = {
   adjustStock,
-  getHistory,
+  listInventory,
+  getSummary,
+  getHistory
 };
 
 ==================================================
@@ -9530,8 +11478,11 @@ FILE: D:\IDEs\e-commerce\estee\backend\src\modules\orders\orders.expiry.service.
 const mongoose = require("mongoose");
 
 const Order = require("../../models/Order");
-const ProductVariant = require("../../models/ProductVariant");
 const PaymentTransaction = require("../../models/PaymentTransaction");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
 
 const {
   releaseCouponReservation
@@ -9548,9 +11499,13 @@ async function releaseExpiredOrder(orderId) {
 
       const order = await Order.findOne({
         _id: orderId,
+
         status: "pending",
+
         paymentStatus: "pending",
+
         stockReserved: true,
+
         stockReservationExpiresAt: {
           $ne: null,
           $lte: new Date()
@@ -9561,6 +11516,7 @@ async function releaseExpiredOrder(orderId) {
 
       const payment = await PaymentTransaction.exists({
         orderId: order._id,
+
         transactionType: "payment"
       }).session(session);
 
@@ -9568,27 +11524,32 @@ async function releaseExpiredOrder(orderId) {
         return;
       }
 
-      for (const item of order.items) {
-        const result = await ProductVariant.updateOne(
-          {
-            _id: item.variantId,
-            productId: item.productId,
-            "sizes._id": item.sizeOptionId
-          },
-          {
-            $inc: {
-              "sizes.$.stock": item.quantity
-            }
-          },
-          { session }
-        );
+      const countryCode = String(
+        order.countryCode || ""
+      ).trim().toUpperCase();
 
-        if (result.matchedCount !== 1) {
-          throw new Error(
-            `Unable to restore stock for ${item.productName}`
-          );
-        }
+      const currency = String(
+        order.currency || ""
+      ).trim().toUpperCase();
+
+      if (!/^[A-Z]{2}$/.test(countryCode)) {
+        throw new Error(
+          `Original inventory country is missing for order ${order._id}`
+        );
       }
+
+      if (!/^[A-Z]{3}$/.test(currency)) {
+        throw new Error(
+          `Invalid inventory currency for order ${order._id}`
+        );
+      }
+
+      await restoreMarketStock(
+        order.items,
+        countryCode,
+        currency,
+        session
+      );
 
       await releaseCouponReservation(
         order._id,
@@ -9597,8 +11558,11 @@ async function releaseExpiredOrder(orderId) {
       );
 
       order.status = "cancelled";
+
       order.paymentStatus = "failed";
+
       order.stockReserved = false;
+
       order.stockReservationExpiresAt = null;
 
       await order.save({ session });
@@ -9615,9 +11579,13 @@ async function releaseExpiredOrder(orderId) {
 async function cleanupExpiredOrders(limit = 100) {
   const orders = await Order.find({
     status: "pending",
+
     paymentStatus: "pending",
+
     stockReserved: true,
+
     paymentTransactionId: null,
+
     stockReservationExpiresAt: {
       $ne: null,
       $lte: new Date()
@@ -9757,7 +11725,6 @@ const mongoose = require("mongoose");
 const crypto = require("crypto");
 
 const Order = require("../../models/Order");
-const ProductVariant = require("../../models/ProductVariant");
 const Address = require("../../models/Address");
 const User = require("../../models/User");
 
@@ -9769,6 +11736,11 @@ const {
   calculateItemSubtotal,
   sumMoney
 } = require("../../utils/money");
+
+const {
+  reserveMarketStock,
+  restoreMarketStock
+} = require("../../utils/market-stock");
 
 const {
   buildCartPricing
@@ -9790,66 +11762,38 @@ function createError(message, statusCode = 400) {
 }
 
 function createOrderNumber() {
-  return `ADY-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-}
-
-async function reserveVariantStock(item, session) {
-  const result = await ProductVariant.updateOne(
-    {
-      _id: item.variantId,
-      productId: item.productId,
-      isActive: true,
-      sizes: {
-        $elemMatch: {
-          _id: item.sizeOptionId,
-          isActive: true,
-          stock: {
-            $gte: item.quantity
-          }
-        }
-      }
-    },
-    {
-      $inc: {
-        "sizes.$.stock": -item.quantity
-      }
-    },
-    { session }
-  );
-
-  if (result.modifiedCount !== 1) {
-    throw createError(
-      "A selected product has insufficient stock",
-      409
-    );
-  }
+  return `EST-${Date.now()}-${crypto
+    .randomBytes(4)
+    .toString("hex")
+    .toUpperCase()}`;
 }
 
 async function releaseOrderStock(order, session) {
-  if (!order.stockReserved) return;
-
-  for (const item of order.items) {
-    const result = await ProductVariant.updateOne(
-      {
-        _id: item.variantId,
-        productId: item.productId,
-        "sizes._id": item.sizeOptionId
-      },
-      {
-        $inc: {
-          "sizes.$.stock": item.quantity
-        }
-      },
-      { session }
-    );
-
-    if (result.matchedCount !== 1) {
-      throw createError(
-        `Unable to restore stock for ${item.productName}`,
-        409
-      );
-    }
+  if (!order.stockReserved) {
+    return;
   }
+
+  const countryCode = String(
+    order.countryCode || ""
+  ).trim().toUpperCase();
+
+  const currency = normalizeCurrency(
+    order.currency
+  );
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw createError(
+      "Original inventory country is missing. Manual stock review is required.",
+      409
+    );
+  }
+
+  await restoreMarketStock(
+    order.items,
+    countryCode,
+    currency,
+    session
+  );
 
   order.stockReserved = false;
   order.stockReservationExpiresAt = null;
@@ -9861,14 +11805,38 @@ function calculateOrderTotals(
   exchangeRate,
   currency
 ) {
+  const selectedCurrency =
+    normalizeCurrency(currency);
+
+  const rate = Number(exchangeRate);
+
+  if (
+    !Number.isFinite(rate) ||
+    rate <= 0
+  ) {
+    throw createError(
+      "Invalid exchange rate",
+      503
+    );
+  }
+
   const subtotalAUD = sumMoney(
-    orderItems.map(item =>
-      calculateItemSubtotal(
-        item.unitPriceAUD,
-        item.quantity,
+    orderItems.map(item => {
+      if (
+        item.subtotalAUD !== undefined &&
+        item.subtotalAUD !== null
+      ) {
+        return roundMoney(
+          item.subtotalAUD,
+          BASE_CURRENCY
+        );
+      }
+
+      return roundMoney(
+        Number(item.subtotal) / rate,
         BASE_CURRENCY
-      )
-    ),
+      );
+    }),
     BASE_CURRENCY
   );
 
@@ -9879,48 +11847,71 @@ function calculateOrderTotals(
 
   const subtotal = sumMoney(
     orderItems.map(item => item.subtotal),
-    currency
+    selectedCurrency
   );
 
   const shippingCharge = convertMoney(
     shippingChargeAUD,
-    exchangeRate,
-    currency
+    rate,
+    selectedCurrency
   );
 
   return {
     subtotalAUD,
     shippingChargeAUD,
+
     totalAmountAUD: sumMoney(
-      [subtotalAUD, shippingChargeAUD],
+      [
+        subtotalAUD,
+        shippingChargeAUD
+      ],
       BASE_CURRENCY
     ),
+
     subtotal,
     shippingCharge,
+
     totalAmount: sumMoney(
-      [subtotal, shippingCharge],
-      currency
+      [
+        subtotal,
+        shippingCharge
+      ],
+      selectedCurrency
     )
   };
 }
 
-function buildDiscountFields(pricing, reservation) {
-  const discount = reservation?.calculation;
+function buildDiscountFields(
+  pricing,
+  reservation
+) {
+  const discount =
+    reservation?.calculation;
 
   return {
-    coupon: reservation?.couponSnapshot || null,
+    coupon:
+      reservation?.couponSnapshot || null,
 
     couponRedemptionId:
       reservation?.redemption?._id || null,
 
-    subtotalAUD: pricing.subtotalAUD,
-    subtotal: pricing.subtotal,
+    subtotalAUD:
+      pricing.subtotalAUD,
 
-    shippingChargeAUD: pricing.shippingChargeAUD,
-    shippingCharge: pricing.shippingCharge,
+    subtotal:
+      pricing.subtotal,
 
-    originalTotalAmountAUD: pricing.totalAmountAUD,
-    originalTotalAmount: pricing.totalAmount,
+    shippingChargeAUD:
+      pricing.shippingChargeAUD,
+
+    shippingCharge:
+      pricing.shippingCharge,
+
+    originalTotalAmountAUD:
+      pricing.totalAmountAUD,
+
+    originalTotalAmount:
+      pricing.totalAmount,
 
     discountAmountAUD:
       discount?.discountAmountAUD ?? 0,
@@ -9974,7 +11965,18 @@ async function createOrder(data) {
     );
   }
 
-  const session = await mongoose.startSession();
+  const requestedCountryCode = String(
+    data.countryCode || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(requestedCountryCode)) {
+    throw createError(
+      "A valid selected country code is required"
+    );
+  }
+
+  const session =
+    await mongoose.startSession();
 
   let createdOrder;
 
@@ -10024,13 +12026,47 @@ async function createOrder(data) {
 
       const pricing = await buildCartPricing({
         items: data.items,
+
         country: address.country,
+
+        countryCode:
+          requestedCountryCode,
+
         city: address.city,
+
         currency,
+
         session
       });
 
-      const orderId = new mongoose.Types.ObjectId();
+      const countryCode = String(
+        pricing.countryCode || ""
+      ).trim().toUpperCase();
+
+      if (
+        countryCode !== requestedCountryCode ||
+        pricing.currency !== currency
+      ) {
+        throw createError(
+          "Selected market does not match the delivery country",
+          409
+        );
+      }
+
+      if (
+        pricing.items.some(item =>
+          item.countryCode !== countryCode ||
+          item.currency !== currency
+        )
+      ) {
+        throw createError(
+          "Mixed inventory markets are not allowed",
+          409
+        );
+      }
+
+      const orderId =
+        new mongoose.Types.ObjectId();
 
       const reservationExpiresAt = new Date(
         Date.now() + 30 * 60 * 1000
@@ -10039,30 +12075,46 @@ async function createOrder(data) {
       let reservation = null;
 
       if (data.couponCode) {
-        reservation = await reserveCouponForOrder({
-          code: data.couponCode,
-          customerId,
-          orderId,
-          items: pricing.items,
-          shippingChargeAUD: pricing.shippingChargeAUD,
-          shippingCharge: pricing.shippingCharge,
-          currency,
-          exchangeRate: pricing.exchangeRate,
-          reservationExpiresAt,
-          session
-        });
+        reservation =
+          await reserveCouponForOrder({
+            code: data.couponCode,
+
+            customerId,
+            orderId,
+
+            items: pricing.items,
+
+            shippingChargeAUD:
+              pricing.shippingChargeAUD,
+
+            shippingCharge:
+              pricing.shippingCharge,
+
+            currency,
+
+            exchangeRate:
+              pricing.exchangeRate,
+
+            reservationExpiresAt,
+
+            session
+          });
 
         if (reservation.coupon.firstOrderOnly) {
-          const existingOrder = await Order.exists({
-            customerId,
-            status: {
-              $ne: "cancelled"
-            },
-            paymentStatus: "pending",
-            "coupon.couponId": {
-              $ne: null
-            }
-          }).session(session);
+          const existingOrder =
+            await Order.exists({
+              customerId,
+
+              status: {
+                $ne: "cancelled"
+              },
+
+              paymentStatus: "pending",
+
+              "coupon.couponId": {
+                $ne: null
+              }
+            }).session(session);
 
           if (existingOrder) {
             throw createError(
@@ -10078,9 +12130,12 @@ async function createOrder(data) {
         reservation
       );
 
-      if (totals.totalAmount <= 0) {
+      if (
+        !Number.isFinite(totals.totalAmount) ||
+        totals.totalAmount <= 0
+      ) {
         throw createError(
-          "Zero-value checkout is not currently supported"
+          "Zero-value or invalid checkout is not currently supported"
         );
       }
 
@@ -10089,51 +12144,156 @@ async function createOrder(data) {
         currency
       );
 
-      for (const item of pricing.items) {
-        await reserveVariantStock(item, session);
-      }
+      await reserveMarketStock(
+        pricing.items,
+        countryCode,
+        currency,
+        session
+      );
 
       const order = new Order({
         _id: orderId,
-        orderNumber: createOrderNumber(),
+
+        orderNumber:
+          createOrderNumber(),
+
         customerId,
-        customerName: address.fullName,
-        customerEmail: user.email,
-        phone: address.phone,
-        addressId: address._id,
+
+        customerName:
+          address.fullName,
+
+        customerEmail:
+          user.email,
+
+        phone:
+          address.phone,
+
+        addressId:
+          address._id,
 
         shippingAddress: {
-          fullName: address.fullName,
-          phone: address.phone,
-          addressLine1: address.addressLine1,
-          addressLine2: address.addressLine2 || "",
-          city: address.city,
-          state: address.state,
-          postalCode: address.postalCode,
-          country: pricing.country
+          fullName:
+            address.fullName,
+
+          phone:
+            address.phone,
+
+          addressLine1:
+            address.addressLine1,
+
+          addressLine2:
+            address.addressLine2 || "",
+
+          city:
+            address.city,
+
+          state:
+            address.state,
+
+          postalCode:
+            address.postalCode,
+
+          country:
+            pricing.country,
+
+          countryCode
         },
 
-        items: pricing.items,
-        country: pricing.country,
-        city: address.city,
-        totalWeightGrams: pricing.totalWeightGrams,
-        shippingSlab: pricing.shippingSlab,
-        baseCurrency: BASE_CURRENCY,
+        items: pricing.items.map(item => ({
+          productId: item.productId,
+          variantId: item.variantId,
+          sizeOptionId: item.sizeOptionId,
+
+          productName:
+            item.productName,
+
+          image:
+            item.image || "",
+
+          variantColor:
+            item.variantColor,
+
+          selectedSize:
+            item.selectedSize,
+
+          sku:
+            item.sku || "",
+
+          countryCode,
+
+          currency,
+
+          quantity:
+            item.quantity,
+
+          weightGrams:
+            item.weightGrams,
+
+          totalWeightGrams:
+            item.totalWeightGrams,
+
+          unitPriceAUD:
+            item.unitPriceAUD,
+
+          unitPrice:
+            item.unitPrice,
+
+          subtotalAUD:
+            item.subtotalAUD,
+
+          subtotal:
+            item.subtotal
+        })),
+
+        country:
+          pricing.country,
+
+        countryCode,
+
+        city:
+          address.city,
+
+        totalWeightGrams:
+          pricing.totalWeightGrams,
+
+        shippingSlab:
+          pricing.shippingSlab,
+
+        baseCurrency:
+          BASE_CURRENCY,
+
         currency,
-        exchangeRate: pricing.exchangeRate,
-        exchangeRateDate: pricing.exchangeRateDate,
-        exchangeRateFetchedAt: pricing.exchangeRateFetchedAt,
+
+        exchangeRate:
+          pricing.exchangeRate,
+
+        exchangeRateDate:
+          pricing.exchangeRateDate,
+
+        exchangeRateFetchedAt:
+          pricing.exchangeRateFetchedAt,
 
         ...totals,
 
-        paymentMethod: "stripe",
-        paymentStatus: "pending",
-        status: "pending",
-        stockReserved: true,
-        stockReservationExpiresAt: reservationExpiresAt
+        paymentMethod:
+          "stripe",
+
+        paymentStatus:
+          "pending",
+
+        status:
+          "pending",
+
+        stockReserved:
+          true,
+
+        stockReservationExpiresAt:
+          reservationExpiresAt
       });
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
 
       createdOrder = order;
     });
@@ -10145,7 +12305,8 @@ async function createOrder(data) {
 }
 
 async function updateOrder(id, data) {
-  const session = await mongoose.startSession();
+  const session =
+    await mongoose.startSession();
 
   let updatedOrder;
 
@@ -10155,11 +12316,15 @@ async function updateOrder(id, data) {
         .session(session);
 
       if (!order) {
-        throw createError("Order not found", 404);
+        throw createError(
+          "Order not found",
+          404
+        );
       }
 
       if (
-        ["delivered", "cancelled"].includes(order.status)
+        ["delivered", "cancelled"]
+          .includes(order.status)
       ) {
         throw createError(
           "This order can no longer be updated",
@@ -10169,8 +12334,11 @@ async function updateOrder(id, data) {
 
       if (data.status === "cancelled") {
         if (
-          ["paid", "refunded", "partially_refunded"]
-            .includes(order.paymentStatus)
+          [
+            "paid",
+            "refunded",
+            "partially_refunded"
+          ].includes(order.paymentStatus)
         ) {
           throw createError(
             "Paid orders require separate refund handling",
@@ -10191,14 +12359,21 @@ async function updateOrder(id, data) {
           session
         );
 
-        await releaseOrderStock(order, session);
+        await releaseOrderStock(
+          order,
+          session
+        );
 
         order.paymentStatus = "failed";
       }
 
       if (
-        ["confirmed", "processing", "shipped", "delivered"]
-          .includes(data.status) &&
+        [
+          "confirmed",
+          "processing",
+          "shipped",
+          "delivered"
+        ].includes(data.status) &&
         order.paymentMethod === "stripe" &&
         order.paymentStatus !== "paid"
       ) {
@@ -10229,7 +12404,9 @@ async function updateOrder(id, data) {
         }
       }
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
 
       updatedOrder = order;
     });
@@ -10247,10 +12424,14 @@ async function listOrders() {
 }
 
 async function getOrder(id) {
-  const order = await Order.findById(id);
+  const order =
+    await Order.findById(id);
 
   if (!order) {
-    throw createError("Order not found", 404);
+    throw createError(
+      "Order not found",
+      404
+    );
   }
 
   return order;
@@ -10264,14 +12445,20 @@ async function listCustomerOrders(customerId) {
   });
 }
 
-async function getCustomerOrder(id, customerId) {
+async function getCustomerOrder(
+  id,
+  customerId
+) {
   const order = await Order.findOne({
     _id: id,
     customerId
   });
 
   if (!order) {
-    throw createError("Order not found", 404);
+    throw createError(
+      "Order not found",
+      404
+    );
   }
 
   return order;
@@ -10306,6 +12493,15 @@ const objectId = z
   .regex(/^[a-fA-F0-9]{24}$/, "Invalid ID")
   .transform(value => value.toLowerCase());
 
+const countryCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(
+    /^[A-Z]{2}$/,
+    "Invalid country code"
+  );
+
 const optionalCouponCodeSchema = z
   .union([
     couponCodeSchema,
@@ -10317,6 +12513,8 @@ const optionalCouponCodeSchema = z
 
 const createOrderSchema = z.object({
   addressId: objectId,
+
+  countryCode: countryCodeSchema,
 
   currency: currencyCodeSchema,
 
@@ -10960,7 +13158,14 @@ const mongoose = require("mongoose");
 const Order = require("../../models/Order");
 const repository = require("./payment.transactions.repository");
 const { getStripeClient } = require("./stripe.client");
-const ProductVariant = require("../../models/ProductVariant");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
+
+const {
+  releaseCouponReservation
+} = require("../coupons/coupons.redemption.service");
 
 const {
   toStripeMinorUnits,
@@ -11018,6 +13223,10 @@ function validateOrder(order, customerId) {
 
   if (!/^[A-Z]{3}$/.test(String(order.currency || ""))) {
     throw makeError("Invalid order currency");
+  }
+
+  if (!/^[A-Z]{2}$/.test(String(order.countryCode || ""))) {
+    throw makeError("Invalid order inventory country", 409);
   }
 
   toStripeMinorUnits(
@@ -11105,6 +13314,13 @@ async function getOrCreateTransaction(order) {
     }
 
     if (session.status === "expired") {
+      if (session.payment_status === "paid") {
+        throw makeError(
+          "Payment requires reconciliation",
+          409
+        );
+      }
+
       await repository.updateTransaction(transaction._id, {
         status: "cancelled",
         failureCode: "checkout_session_expired",
@@ -11135,7 +13351,8 @@ async function getOrCreateTransaction(order) {
     currency: order.currency,
     idempotencyKey: crypto.randomUUID(),
     metadata: {
-      orderNumber: order.orderNumber
+      orderNumber: order.orderNumber,
+      countryCode: order.countryCode
     }
   });
 
@@ -11188,27 +13405,38 @@ async function createCheckoutSession(orderId, customerId) {
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
+
         customer_email: order.customerEmail,
+
         line_items: [
           {
             price_data: {
               currency: order.currency.toLowerCase(),
+
               product_data: {
                 name: `ESTEE Order ${order.orderNumber || order._id}`,
                 description: "ESTEE eyewear order"
               },
+
               unit_amount: amount
             },
+
             quantity: 1
           }
         ],
+
         metadata: {
           orderId: order._id.toString(),
-          transactionId: transaction._id.toString()
+          transactionId: transaction._id.toString(),
+          countryCode: order.countryCode
         },
+
         client_reference_id: order._id.toString(),
+
         expires_at: expiresAt,
+
         success_url: `${frontendUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+
         cancel_url: `${frontendUrl}/payment/cancel?order_id=${order._id}`
       },
       {
@@ -11234,22 +13462,35 @@ async function createCheckoutSession(orderId, customerId) {
     const updatedOrder = await Order.findOneAndUpdate(
       {
         _id: order._id,
+
         customerId,
-        paymentStatus: { $ne: "paid" },
+
+        paymentStatus: {
+          $ne: "paid"
+        },
+
         status: {
           $nin: ["cancelled", "delivered", "shipped"]
         },
+
         stockReserved: true,
+
         stockReservationExpiresAt: {
           $gt: new Date()
         },
+
         totalAmount: order.totalAmount,
-        currency: order.currency
+
+        currency: order.currency,
+
+        countryCode: order.countryCode
       },
       {
         $set: {
           paymentTransactionId: transaction._id,
-          stockReservationExpiresAt: new Date(expiresAt * 1000)
+
+          stockReservationExpiresAt:
+            new Date(expiresAt * 1000)
         }
       },
       {
@@ -11312,9 +13553,14 @@ async function createCheckoutSession(orderId, customerId) {
 
     await repository.updateTransaction(transaction._id, {
       stripeCheckoutSessionId: createdSession.id,
+
       status: "failed",
-      failureCode: error.code || "checkout_session_creation_failed",
-      failureMessage: "Unable to create Stripe Checkout session"
+
+      failureCode:
+        error.code || "checkout_session_creation_failed",
+
+      failureMessage:
+        "Unable to create Stripe Checkout session"
     });
 
     throw error;
@@ -11326,7 +13572,8 @@ async function getCustomerPaymentStatus(sessionId, customerId) {
     throw makeError("Invalid Stripe session ID");
   }
 
-  const transaction = await repository.findByStripeSessionId(sessionId);
+  const transaction =
+    await repository.findByStripeSessionId(sessionId);
 
   if (
     !transaction ||
@@ -11376,11 +13623,13 @@ async function listTransactions(query) {
       (page - 1) * limit,
       limit
     ),
+
     repository.countTransactions(filter)
   ]);
 
   return {
     data,
+
     pagination: {
       page,
       limit,
@@ -11395,7 +13644,8 @@ async function getTransactionById(id) {
     throw makeError("Invalid transaction ID");
   }
 
-  const transaction = await repository.findTransactionById(id);
+  const transaction =
+    await repository.findTransactionById(id);
 
   if (!transaction) {
     throw makeError("Payment transaction not found", 404);
@@ -11419,8 +13669,11 @@ async function cancelCheckoutSession(orderId, customerId) {
     throw makeError("You are not authorized to cancel this order", 403);
   }
 
-  if (order.paymentStatus === "paid") {
-    throw makeError("This order has already been paid", 409);
+  if (
+    ["paid", "refunded", "partially_refunded"]
+      .includes(order.paymentStatus)
+  ) {
+    throw makeError("This order requires separate refund handling", 409);
   }
 
   if (!order.stockReserved) {
@@ -11430,7 +13683,30 @@ async function cancelCheckoutSession(orderId, customerId) {
     };
   }
 
-  const transaction = await repository.findByOrderId(order._id);
+  const countryCode = String(
+    order.countryCode || ""
+  ).trim().toUpperCase();
+
+  const currency = String(
+    order.currency || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw makeError(
+      "Original inventory country is missing. Manual stock review is required.",
+      409
+    );
+  }
+
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw makeError(
+      "Invalid inventory currency",
+      409
+    );
+  }
+
+  const transaction =
+    await repository.findByOrderId(order._id);
 
   if (!transaction || !transaction.stripeCheckoutSessionId) {
     throw makeError("Checkout transaction not found", 404);
@@ -11452,8 +13728,15 @@ async function cancelCheckoutSession(orderId, customerId) {
 
   const stripe = getStripeClient();
 
-  let stripeSession = await stripe.checkout.sessions.retrieve(
-    transaction.stripeCheckoutSessionId
+  let stripeSession =
+    await stripe.checkout.sessions.retrieve(
+      transaction.stripeCheckoutSessionId
+    );
+
+  validateCheckoutSession(
+    order,
+    transaction,
+    stripeSession
   );
 
   if (stripeSession.payment_status === "paid") {
@@ -11469,13 +13752,15 @@ async function cancelCheckoutSession(orderId, customerId) {
 
   if (stripeSession.status === "open") {
     try {
-      stripeSession = await stripe.checkout.sessions.expire(
-        stripeSession.id
-      );
+      stripeSession =
+        await stripe.checkout.sessions.expire(
+          stripeSession.id
+        );
     } catch (error) {
-      stripeSession = await stripe.checkout.sessions.retrieve(
-        transaction.stripeCheckoutSessionId
-      );
+      stripeSession =
+        await stripe.checkout.sessions.retrieve(
+          transaction.stripeCheckoutSessionId
+        );
 
       if (
         stripeSession.status !== "expired" ||
@@ -11508,7 +13793,9 @@ async function cancelCheckoutSession(orderId, customerId) {
       released = false;
 
       const currentTransaction =
-        await repository.findTransactionById(transaction._id);
+        await repository.findTransactionById(
+          transaction._id
+        );
 
       if (
         !currentTransaction ||
@@ -11526,23 +13813,17 @@ async function cancelCheckoutSession(orderId, customerId) {
         throw makeError("Order not found", 404);
       }
 
-      if (currentOrder.paymentStatus === "paid") {
-        throw makeError("This order has already been paid", 409);
+      if (
+        ["paid", "refunded", "partially_refunded"]
+          .includes(currentOrder.paymentStatus)
+      ) {
+        throw makeError(
+          "This order requires separate refund handling",
+          409
+        );
       }
 
       if (!currentOrder.stockReserved) {
-        await repository.updateTransaction(
-          transaction._id,
-          {
-            status: "cancelled",
-            failureCode: "checkout_cancelled",
-            failureMessage: "Customer cancelled Stripe Checkout"
-          },
-          {
-            session: dbSession
-          }
-        );
-
         return;
       }
 
@@ -11556,25 +13837,50 @@ async function cancelCheckoutSession(orderId, customerId) {
         );
       }
 
+      if (
+        currentOrder.countryCode !== countryCode ||
+        currentOrder.currency !== currency
+      ) {
+        throw makeError(
+          "Order inventory market has changed",
+          409
+        );
+      }
+
       const updatedOrder = await Order.findOneAndUpdate(
         {
           _id: currentOrder._id,
+
           customerId,
+
           stockReserved: true,
-          paymentStatus: { $ne: "paid" },
-          paymentTransactionId: transaction._id
+
+          paymentStatus: {
+            $in: ["pending", "failed"]
+          },
+
+          paymentTransactionId: transaction._id,
+
+          countryCode,
+
+          currency
         },
         {
           $set: {
             stockReserved: false,
+
             stockReservationExpiresAt: null,
+
             paymentStatus: "failed",
+
             status: "cancelled"
           }
         },
         {
           session: dbSession,
+
           returnDocument: "after",
+
           runValidators: true
         }
       );
@@ -11586,35 +13892,26 @@ async function cancelCheckoutSession(orderId, customerId) {
         );
       }
 
-      for (const item of updatedOrder.items) {
-        const result = await ProductVariant.updateOne(
-          {
-            _id: item.variantId,
-            "sizes._id": item.sizeOptionId
-          },
-          {
-            $inc: {
-              "sizes.$.stock": item.quantity
-            }
-          },
-          {
-            session: dbSession
-          }
-        );
+      await restoreMarketStock(
+        updatedOrder.items,
+        updatedOrder.countryCode,
+        updatedOrder.currency,
+        dbSession
+      );
 
-        if (result.matchedCount !== 1) {
-          throw makeError(
-            `Could not restore stock for product ${item.productName}`,
-            500
-          );
-        }
-      }
+      await releaseCouponReservation(
+        updatedOrder._id,
+        "Customer cancelled Stripe Checkout",
+        dbSession
+      );
 
       await repository.updateTransaction(
         transaction._id,
         {
           status: "cancelled",
+
           failureCode: "checkout_cancelled",
+
           failureMessage: "Customer cancelled Stripe Checkout"
         },
         {
@@ -11632,6 +13929,7 @@ async function cancelCheckoutSession(orderId, customerId) {
     message: released
       ? "Checkout cancelled and stock restored successfully"
       : "Stock reservation was already released",
+
     released
   };
 }
@@ -11677,6 +13975,30 @@ module.exports = {
   listTransactionsSchema
 };
 
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.client.js
+==================================================
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.controller.js
+==================================================
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.routes.js
+==================================================
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.service.js
+==================================================
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.validation.js
+==================================================
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\razorpay.webhook.controller.js
+==================================================
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\payment-transaction\stripe.client.js
@@ -11737,7 +14059,10 @@ const mongoose = require("mongoose");
 
 const Order = require("../../models/Order");
 const PaymentTransaction = require("../../models/PaymentTransaction");
-const ProductVariant = require("../../models/ProductVariant");
+
+const {
+  restoreMarketStock
+} = require("../../utils/market-stock");
 
 const {
   getStripeClient,
@@ -11766,6 +14091,53 @@ function validateMetadata(stripeSession, transaction) {
   }
 }
 
+function validateInventoryMarket(order, stripeSession) {
+  const countryCode = String(
+    order.countryCode || ""
+  ).trim().toUpperCase();
+
+  const currency = String(
+    order.currency || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw new Error(
+      `Original inventory country is missing for order ${order._id}`
+    );
+  }
+
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw new Error(
+      `Invalid inventory currency for order ${order._id}`
+    );
+  }
+
+  if (
+    stripeSession.metadata?.countryCode &&
+    stripeSession.metadata.countryCode !== countryCode
+  ) {
+    throw new Error(
+      "Stripe session inventory country does not match order"
+    );
+  }
+
+  for (const item of order.items) {
+    if (
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    ) {
+      throw new Error(
+        `Inventory market mismatch for ${item.productName}`
+      );
+    }
+  }
+
+  return {
+    countryCode,
+    currency
+  };
+}
+
 async function markPaymentSucceeded(stripeSession) {
   const session = await mongoose.startSession();
 
@@ -11778,13 +14150,20 @@ async function markPaymentSucceeded(stripeSession) {
       }).session(session);
 
       if (!transaction) {
-        throw new Error("Payment transaction not found");
+        throw new Error(
+          "Payment transaction not found"
+        );
       }
 
-      validateMetadata(stripeSession, transaction);
+      validateMetadata(
+        stripeSession,
+        transaction
+      );
 
       if (stripeSession.payment_status !== "paid") {
-        throw new Error("Stripe payment is not completed");
+        throw new Error(
+          "Stripe payment is not completed"
+        );
       }
 
       validateStripePayment(
@@ -11822,8 +14201,16 @@ async function markPaymentSucceeded(stripeSession) {
         );
       }
 
-      if (order.paymentStatus === "paid") {
-        throw new Error("Order is already paid");
+      if (
+        [
+          "paid",
+          "refunded",
+          "partially_refunded"
+        ].includes(order.paymentStatus)
+      ) {
+        throw new Error(
+          "Order payment has already been processed"
+        );
       }
 
       if (
@@ -11835,11 +14222,17 @@ async function markPaymentSucceeded(stripeSession) {
         );
       }
 
+      validateInventoryMarket(
+        order,
+        stripeSession
+      );
+
       if (order.couponRedemptionId) {
-        const redemption = await confirmCouponRedemption(
-          order._id,
-          session
-        );
+        const redemption =
+          await confirmCouponRedemption(
+            order._id,
+            session
+          );
 
         if (
           !redemption ||
@@ -11863,55 +14256,86 @@ async function markPaymentSucceeded(stripeSession) {
         transaction.paidAt || new Date();
 
       transaction.failureCode = null;
+
       transaction.failureMessage = null;
 
-      await transaction.save({ session });
+      await transaction.save({
+        session
+      });
 
       order.paymentStatus = "paid";
+
       order.stockReserved = false;
+
       order.stockReservationExpiresAt = null;
 
       if (order.status === "pending") {
         order.status = "confirmed";
       }
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
     });
   } finally {
     await session.endSession();
   }
 }
 
-async function releaseReservedStock(order, session) {
-  if (!order.stockReserved) return;
-
-  for (const item of order.items) {
-    const result = await ProductVariant.updateOne(
-      {
-        _id: item.variantId,
-        productId: item.productId,
-        "sizes._id": item.sizeOptionId
-      },
-      {
-        $inc: {
-          "sizes.$.stock": Number(item.quantity)
-        }
-      },
-      { session }
-    );
-
-    if (result.matchedCount !== 1) {
-      throw new Error(
-        `Unable to restore stock for ${item.productName}`
-      );
-    }
+async function releaseReservedStock(
+  order,
+  stripeSession,
+  session
+) {
+  if (!order.stockReserved) {
+    return;
   }
 
+  const {
+    countryCode,
+    currency
+  } = validateInventoryMarket(
+    order,
+    stripeSession
+  );
+
+  await restoreMarketStock(
+    order.items,
+    countryCode,
+    currency,
+    session
+  );
+
   order.stockReserved = false;
+
   order.stockReservationExpiresAt = null;
 }
 
-async function markPaymentFailed(stripeSession, reason) {
+async function markPaymentFailed(
+  stripeSession,
+  reason
+) {
+  if (
+    stripeSession.payment_status === "paid" ||
+    stripeSession.payment_status === "no_payment_required"
+  ) {
+    throw new Error(
+      "Cannot release inventory for a completed payment"
+    );
+  }
+
+  const isExpired =
+    reason === "Checkout session expired";
+
+  if (
+    isExpired &&
+    stripeSession.status !== "expired"
+  ) {
+    throw new Error(
+      "Stripe checkout session has not expired"
+    );
+  }
+
   const session = await mongoose.startSession();
 
   try {
@@ -11929,7 +14353,10 @@ async function markPaymentFailed(stripeSession, reason) {
         return;
       }
 
-      validateMetadata(stripeSession, transaction);
+      validateMetadata(
+        stripeSession,
+        transaction
+      );
 
       const order = await Order.findById(
         transaction.orderId
@@ -11937,7 +14364,11 @@ async function markPaymentFailed(stripeSession, reason) {
 
       if (
         !order ||
-        order.paymentStatus === "paid"
+        [
+          "paid",
+          "refunded",
+          "partially_refunded"
+        ].includes(order.paymentStatus)
       ) {
         return;
       }
@@ -11946,8 +14377,13 @@ async function markPaymentFailed(stripeSession, reason) {
         order.paymentTransactionId?.toString() ===
         transaction._id.toString();
 
-      const isExpired =
-        reason === "Checkout session expired";
+      if (
+        isCurrentTransaction &&
+        order.status === "cancelled" &&
+        !order.stockReserved
+      ) {
+        return;
+      }
 
       transaction.status = isExpired
         ? "cancelled"
@@ -11959,7 +14395,9 @@ async function markPaymentFailed(stripeSession, reason) {
 
       transaction.failureMessage = reason;
 
-      await transaction.save({ session });
+      await transaction.save({
+        session
+      });
 
       if (!isCurrentTransaction) {
         return;
@@ -11971,12 +14409,19 @@ async function markPaymentFailed(stripeSession, reason) {
         session
       );
 
-      await releaseReservedStock(order, session);
+      await releaseReservedStock(
+        order,
+        stripeSession,
+        session
+      );
 
       order.paymentStatus = "failed";
+
       order.status = "cancelled";
 
-      await order.save({ session });
+      await order.save({
+        session
+      });
     });
   } finally {
     await session.endSession();
@@ -11988,8 +14433,12 @@ async function handleWebhook(req, res) {
 
   try {
     const stripe = getStripeClient();
-    const webhookSecret = getStripeWebhookSecret();
-    const signature = req.headers["stripe-signature"];
+
+    const webhookSecret =
+      getStripeWebhookSecret();
+
+    const signature =
+      req.headers["stripe-signature"];
 
     if (!signature) {
       return res.status(400).json({
@@ -12018,13 +14467,19 @@ async function handleWebhook(req, res) {
   try {
     switch (event.type) {
       case "checkout.session.completed":
-        if (event.data.object.payment_status === "paid") {
-          await markPaymentSucceeded(event.data.object);
+        if (
+          event.data.object.payment_status === "paid"
+        ) {
+          await markPaymentSucceeded(
+            event.data.object
+          );
         }
         break;
 
       case "checkout.session.async_payment_succeeded":
-        await markPaymentSucceeded(event.data.object);
+        await markPaymentSucceeded(
+          event.data.object
+        );
         break;
 
       case "checkout.session.async_payment_failed":
@@ -12079,15 +14534,39 @@ module.exports = router;
 FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.controller.js
 ==================================================
 const service = require("./products.service");
+
 const {
   createProductSchema,
   updateProductSchema
 } = require("./products.validation");
-const cloudinaryService = require("../../services/cloudinary.service");
-const { attachProductStatus } = require("./products.status");
+
+const cloudinaryService = require(
+  "../../services/cloudinary.service"
+);
+
+const {
+  attachProductStatus
+} = require("./products.status");
 
 function formatProduct(product) {
-  return attachProductStatus(product, product.variants || []);
+  const formatted = attachProductStatus(
+    product,
+    product.variants || []
+  );
+
+  if (product.countryCode) {
+    return {
+      ...formatted,
+      countryCode: product.countryCode,
+      currency: product.currency,
+      isAvailable: product.isAvailable,
+      isSoldOut: product.isSoldOut,
+      marketPrice: product.marketPrice,
+      marketStock: product.marketStock
+    };
+  }
+
+  return formatted;
 }
 
 function sendError(res, error) {
@@ -12101,7 +14580,10 @@ function sendError(res, error) {
     });
   }
 
-  if (error.name === "ValidationError" || error.name === "CastError") {
+  if (
+    error.name === "ValidationError" ||
+    error.name === "CastError"
+  ) {
     return res.status(400).json({
       success: false,
       message: error.message
@@ -12139,7 +14621,10 @@ async function list(req, res) {
 
 async function getById(req, res) {
   try {
-    const product = await service.getById(req.params.id);
+    const product = await service.getById(
+      req.params.id,
+      req.query
+    );
 
     if (!product) {
       return res.status(404).json({
@@ -12160,6 +14645,7 @@ async function getById(req, res) {
 async function create(req, res) {
   try {
     const data = createProductSchema.parse(req.body);
+
     const product = await service.create(data);
 
     return res.status(201).json({
@@ -12175,7 +14661,11 @@ async function create(req, res) {
 async function update(req, res) {
   try {
     const data = updateProductSchema.parse(req.body);
-    const product = await service.update(req.params.id, data);
+
+    const product = await service.update(
+      req.params.id,
+      data
+    );
 
     if (!product) {
       return res.status(404).json({
@@ -12196,7 +14686,9 @@ async function update(req, res) {
 
 async function deactivate(req, res) {
   try {
-    const product = await service.deletePermanently(req.params.id);
+    const product = await service.deletePermanently(
+      req.params.id
+    );
 
     if (!product) {
       return res.status(404).json({
@@ -12267,11 +14759,15 @@ function parseValues(value) {
   const values = (Array.isArray(value) ? value : [value])
     .flatMap(item => String(item).split(","));
 
-  return [...new Set(values.map(normalize).filter(Boolean))];
+  return [
+    ...new Set(values.map(normalize).filter(Boolean))
+  ];
 }
 
 function getActiveVariants(variants) {
-  return variants.filter(variant => variant.isActive !== false);
+  return variants.filter(
+    variant => variant.isActive !== false
+  );
 }
 
 function getActiveSizes(variants) {
@@ -12338,9 +14834,19 @@ function getRelevance(product, search) {
   return 0;
 }
 
-async function listFilteredProducts(filter, query, page, limit) {
+async function listFilteredProducts(
+  filter,
+  query,
+  page,
+  limit,
+  market,
+  projectProductMarket
+) {
   const products = await repository.findAll(filter);
-  const productIds = products.map(product => product._id);
+
+  const productIds = products.map(
+    product => product._id
+  );
 
   const variants = productIds.length
     ? await repository.findVariants(productIds)
@@ -12359,15 +14865,19 @@ async function listFilteredProducts(filter, query, page, limit) {
   }
 
   const entries = products.map(product => {
-    const productVariants = getActiveVariants(
-      variantMap.get(String(product._id)) || []
+    const projected = projectProductMarket(
+      {
+        ...product,
+        variants: variantMap.get(String(product._id)) || []
+      },
+      market
     );
 
     return {
-      product,
-      variants: productVariants,
-      sizes: getActiveSizes(productVariants),
-      fabric: getFabric(product)
+      product: projected,
+      variants: projected.variants,
+      sizes: getActiveSizes(projected.variants),
+      fabric: getFabric(projected)
     };
   });
 
@@ -12394,6 +14904,9 @@ async function listFilteredProducts(filter, query, page, limit) {
   const minPrice = parsePrice(query.minPrice, 0);
   const maxPrice = parsePrice(query.maxPrice, Infinity);
 
+  const hasPriceFilter =
+    minPrice > 0 || maxPrice !== Infinity;
+
   const inStockOnly = String(query.inStock) === "true";
   const outOfStockOnly = String(query.outOfStock) === "true";
   const saleOnly = String(query.onSale) === "true";
@@ -12406,25 +14919,28 @@ async function listFilteredProducts(filter, query, page, limit) {
       return [];
     }
 
-    const matchingVariants = entry.variants.filter(variant =>
-      !selectedColors.length ||
-      selectedColors.includes(normalize(variant.color))
+    if (
+      String(query.isBestSeller) === "true" &&
+      !entry.product.isBestSeller
+    ) {
+      return [];
+    }
+
+    if (
+      String(query.isNewArrival) === "true" &&
+      !entry.product.isNewArrival
+    ) {
+      return [];
+    }
+
+    const matchingVariants = entry.variants.filter(
+      variant =>
+        !selectedColors.length ||
+        selectedColors.includes(normalize(variant.color))
     );
 
     const matchingSizes = getActiveSizes(matchingVariants)
       .filter(size => {
-        if (
-          size.price === null ||
-          size.price === undefined ||
-          size.price === ""
-        ) {
-          return false;
-        }
-
-        const price = Number(size.price);
-
-        if (!Number.isFinite(price)) return false;
-
         if (
           selectedSizes.length &&
           !selectedSizes.includes(normalize(size.size))
@@ -12432,14 +14948,33 @@ async function listFilteredProducts(filter, query, page, limit) {
           return false;
         }
 
-        if (price < minPrice || price > maxPrice) {
+        if (!size.isAvailable) {
+          if (hasPriceFilter || saleOnly) {
+            return false;
+          }
+
+          if (inStockOnly && !outOfStockOnly) {
+            return false;
+          }
+
+          return true;
+        }
+
+        if (!Number.isFinite(size.price)) {
+          return false;
+        }
+
+        if (
+          size.price < minPrice ||
+          size.price > maxPrice
+        ) {
           return false;
         }
 
         if (
           inStockOnly &&
           !outOfStockOnly &&
-          Number(size.stock) <= 0
+          size.stock <= 0
         ) {
           return false;
         }
@@ -12447,14 +14982,17 @@ async function listFilteredProducts(filter, query, page, limit) {
         if (
           outOfStockOnly &&
           !inStockOnly &&
-          Number(size.stock) > 0
+          size.stock > 0
         ) {
           return false;
         }
 
         if (
           saleOnly &&
-          !(Number(size.compareAtPrice) > price)
+          !(
+            size.compareAtPrice !== null &&
+            Number(size.compareAtPrice) > size.price
+          )
         ) {
           return false;
         }
@@ -12462,18 +15000,45 @@ async function listFilteredProducts(filter, query, page, limit) {
         return true;
       });
 
-    if (!matchingSizes.length) return [];
+    if (!matchingSizes.length) {
+      const noFilters =
+        !selectedSizes.length &&
+        !selectedColors.length &&
+        !hasPriceFilter &&
+        !inStockOnly &&
+        !outOfStockOnly &&
+        !saleOnly;
 
-    const lowestSize = matchingSizes.reduce((lowest, size) =>
-      Number(size.price) < Number(lowest.price)
-        ? size
-        : lowest
+      if (noFilters && !entry.product.isAvailable) {
+        return [{
+          ...entry,
+          lowestPrice: null,
+          filteredCompareAtPrice: null
+        }];
+      }
+
+      return [];
+    }
+
+    const pricedSizes = matchingSizes.filter(
+      size =>
+        size.isAvailable &&
+        Number.isFinite(size.price)
     );
+
+    const lowestSize = pricedSizes.length
+      ? pricedSizes.reduce((lowest, size) =>
+          size.price < lowest.price
+            ? size
+            : lowest
+        )
+      : null;
 
     return [{
       ...entry,
-      lowestPrice: Number(lowestSize.price),
-      filteredCompareAtPrice: lowestSize.compareAtPrice ?? null
+      lowestPrice: lowestSize?.price ?? null,
+      filteredCompareAtPrice:
+        lowestSize?.compareAtPrice ?? null
     }];
   });
 
@@ -12484,19 +15049,37 @@ async function listFilteredProducts(filter, query, page, limit) {
     String(a.product.name || "").localeCompare(
       String(b.product.name || ""),
       undefined,
-      { sensitivity: "base", numeric: true }
+      {
+        sensitivity: "base",
+        numeric: true
+      }
     );
+
+  function comparePrices(a, b, descending = false) {
+    if (a.lowestPrice === null && b.lowestPrice === null) {
+      return newestFirst(a, b);
+    }
+
+    if (a.lowestPrice === null) return 1;
+    if (b.lowestPrice === null) return -1;
+
+    const difference = descending
+      ? b.lowestPrice - a.lowestPrice
+      : a.lowestPrice - b.lowestPrice;
+
+    return difference || newestFirst(a, b);
+  }
 
   switch (query.sort) {
     case "price-low":
       filtered.sort((a, b) =>
-        a.lowestPrice - b.lowestPrice || newestFirst(a, b)
+        comparePrices(a, b)
       );
       break;
 
     case "price-high":
       filtered.sort((a, b) =>
-        b.lowestPrice - a.lowestPrice || newestFirst(a, b)
+        comparePrices(a, b, true)
       );
       break;
 
@@ -12546,11 +15129,14 @@ async function listFilteredProducts(filter, query, page, limit) {
       ...entry.product,
       variants: entry.variants,
       filteredPrice: entry.lowestPrice,
-      filteredCompareAtPrice: entry.filteredCompareAtPrice
+      filteredCompareAtPrice:
+        entry.filteredCompareAtPrice
     }));
 
   return {
     products: result,
+    countryCode: market.countryCode,
+    currency: market.currency,
     filterOptions,
     pagination: {
       total,
@@ -12721,9 +15307,7 @@ FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.service.js
 ==================================================
 const mongoose = require("mongoose");
 const repository = require("./products.repository");
-const {
-  listFilteredProducts
-} = require("./products.filters");
+const { listFilteredProducts } = require("./products.filters");
 
 const Product = require("../../models/Product");
 const ProductVariant = require("../../models/ProductVariant");
@@ -12733,10 +15317,167 @@ const Order = require("../../models/Order");
 const Cart = require("../../models/Cart");
 const Wishlist = require("../../models/Wishlist");
 
-function makeError(message, statusCode) {
+const {
+  getConfiguredMarkets,
+  resolveMarket,
+  validateMarketConfigurations,
+  getMarketAvailability,
+  getTotalStock
+} = require("../../utils/market");
+
+function makeError(message, statusCode = 400) {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+}
+
+function normalize(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+async function prepareVariants(variants, session) {
+  await validateMarketConfigurations(variants, session);
+
+  const configuredMarkets = await getConfiguredMarkets(session);
+
+  const primaryMarket = configuredMarkets.find(
+    market => market.isPrimary
+  );
+
+  if (!primaryMarket) {
+    throw makeError("Primary market is not configured");
+  }
+
+  const colors = new Set();
+
+  return variants.map(variant => {
+    const colorKey = normalize(variant.color);
+
+    if (colors.has(colorKey)) {
+      throw makeError(`Duplicate variant colour: ${variant.color}`);
+    }
+
+    colors.add(colorKey);
+
+    const sizeNames = new Set();
+
+    return {
+      ...variant,
+      sizes: variant.sizes.map(size => {
+        const sizeKey = normalize(size.size);
+
+        if (sizeNames.has(sizeKey)) {
+          throw makeError(
+            `Duplicate size ${size.size} in ${variant.color}`
+          );
+        }
+
+        sizeNames.add(sizeKey);
+
+        const markets = size.markets.map(market => ({
+          countryCode: market.countryCode,
+          currency: market.currency,
+          price: market.price,
+          compareAtPrice: market.compareAtPrice ?? null,
+          stock: market.stock,
+          isActive: market.isActive !== false
+        }));
+
+        const primary = markets.find(
+          market =>
+            market.countryCode === primaryMarket.countryCode
+        );
+
+        return {
+          ...size,
+          markets,
+          price: primary?.price ?? 0,
+          compareAtPrice: primary?.compareAtPrice ?? null,
+          stock: getTotalStock({ markets })
+        };
+      })
+    };
+  });
+}
+
+function projectMarketVariants(variants, market) {
+  return variants
+    .filter(variant => variant.isActive !== false)
+    .map(variant => ({
+      ...variant,
+      sizes: (variant.sizes || [])
+        .filter(size => size.isActive !== false)
+        .map(size => {
+          const availability = getMarketAvailability(
+            size,
+            market.countryCode
+          );
+
+          const validCurrency =
+            availability.currency === market.currency;
+
+          const available =
+            availability.isAvailable && validCurrency;
+
+          const { markets, ...publicSize } = size;
+
+          return {
+            ...publicSize,
+            countryCode: market.countryCode,
+            currency: market.currency,
+            price: available ? availability.price : null,
+            compareAtPrice: available
+              ? availability.compareAtPrice
+              : null,
+            stock: available ? availability.stock : 0,
+            isAvailable: available,
+            isSoldOut: available && availability.stock <= 0
+          };
+        })
+    }));
+}
+
+function projectProductMarket(product, market) {
+  const variants = projectMarketVariants(
+    product.variants || [],
+    market
+  );
+
+  const sizes = variants.flatMap(
+    variant => variant.sizes || []
+  );
+
+  const availableSizes = sizes.filter(
+    size => size.isAvailable
+  );
+
+  const available =
+    product.isActive !== false &&
+    availableSizes.length > 0;
+
+  const stock = available
+    ? availableSizes.reduce(
+        (total, size) => total + size.stock,
+        0
+      )
+    : 0;
+
+  const prices = availableSizes
+    .map(size => size.price)
+    .filter(Number.isFinite);
+
+  return {
+    ...product,
+    variants,
+    countryCode: market.countryCode,
+    currency: market.currency,
+    isAvailable: available,
+    isSoldOut: available && stock === 0,
+    marketStock: stock,
+    marketPrice: available && prices.length
+      ? Math.min(...prices)
+      : null
+  };
 }
 
 async function list(query = {}) {
@@ -12751,7 +15492,6 @@ async function list(query = {}) {
   );
 
   const skip = (page - 1) * limit;
-
   const filter = {};
 
   if (query.search) {
@@ -12771,7 +15511,7 @@ async function list(query = {}) {
 
   if (query.categoryId) {
     if (!mongoose.isValidObjectId(query.categoryId)) {
-      throw makeError("Invalid category ID", 400);
+      throw makeError("Invalid category ID");
     }
 
     filter.$and = [
@@ -12791,11 +15531,23 @@ async function list(query = {}) {
   if (String(query.storefront) === "true") {
     filter.isActive = true;
 
+    const market = query.countryCode
+      ? await resolveMarket(query.countryCode)
+      : (await getConfiguredMarkets()).find(
+          item => item.isPrimary
+        );
+
+    if (!market) {
+      throw makeError("Shopping market is not configured");
+    }
+
     return listFilteredProducts(
       filter,
       query,
       page,
-      limit
+      limit,
+      market,
+      projectProductMarket
     );
   }
 
@@ -12814,8 +15566,7 @@ async function list(query = {}) {
     ...product,
     variants: variants.filter(
       variant =>
-        variant.productId.toString() ===
-        product._id.toString()
+        String(variant.productId) === String(product._id)
     )
   }));
 
@@ -12830,118 +15581,323 @@ async function list(query = {}) {
   };
 }
 
-async function getById(id) {
+async function getById(id, query = {}) {
   const product = await repository.findById(id);
 
   if (!product) {
     return null;
   }
 
-  const variants =
-    await repository.findVariantsByProductId(product._id);
+  const variants = await repository.findVariants([
+    product._id
+  ]);
 
-  return {
+  const result = {
     ...product,
     variants
   };
+
+  if (
+    query.countryCode ||
+    String(query.storefront) === "true"
+  ) {
+    if (product.isActive === false) {
+      return null;
+    }
+
+    const market = query.countryCode
+      ? await resolveMarket(query.countryCode)
+      : (await getConfiguredMarkets()).find(
+          item => item.isPrimary
+        );
+
+    if (!market) {
+      throw makeError("Shopping market is not configured");
+    }
+
+    return projectProductMarket(result, market);
+  }
+
+  return result;
 }
 
 async function create(data) {
   const { variants, ...productData } = data;
 
-  if (!Array.isArray(variants) || variants.length === 0) {
-    throw makeError(
-      "At least one product variant is required",
-      400
-    );
+  if (!Array.isArray(variants) || !variants.length) {
+    throw makeError("At least one product variant is required");
   }
 
-  let product;
+  const session = await mongoose.startSession();
+
+  let productId;
 
   try {
-    product = await repository.create(productData);
-
-    const insertedVariants = await repository.createVariants(
-      product._id,
-      variants
-    );
-
-    if (!insertedVariants.length) {
-      throw new Error("Product variants were not saved");
-    }
-
-    const savedProduct = await getById(product._id);
-
-    if (!savedProduct || savedProduct.variants.length === 0) {
-      throw new Error(
-        "Product was created, but variants could not be retrieved"
+    await session.withTransaction(async () => {
+      const preparedVariants = await prepareVariants(
+        variants,
+        session
       );
+
+      const [product] = await Product.create(
+        [productData],
+        { session }
+      );
+
+      productId = product._id;
+
+      const documents = preparedVariants.map(variant => ({
+        productId,
+        color: variant.color,
+        images: variant.images || [],
+        sizes: variant.sizes.map(size => {
+          const { _id, ...sizeData } = size;
+          return sizeData;
+        }),
+        isActive: variant.isActive !== false
+      }));
+
+      await ProductVariant.insertMany(documents, {
+        session,
+        ordered: true
+      });
+    });
+
+    return getById(productId);
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function updateExistingVariant(
+  existing,
+  incoming,
+  session
+) {
+  const oldSizes = [...existing.sizes];
+
+  const matchedIds = new Set();
+  const updatedSizes = [];
+
+  for (const size of incoming.sizes) {
+    const previous = size._id
+      ? oldSizes.find(
+          item => String(item._id) === String(size._id)
+        )
+      : oldSizes.find(
+          item => normalize(item.size) === normalize(size.size)
+        );
+
+    if (size._id && !previous) {
+      throw makeError("Invalid size option ID");
     }
 
-    return savedProduct;
-  } catch (error) {
-    if (product?._id) {
-      await Promise.all([
-        repository.deleteVariants(product._id),
-        repository.deleteProduct(product._id)
-      ]).catch(cleanupError => {
-        console.error(
-          "Product creation cleanup failed:",
-          cleanupError
-        );
+    if (previous) {
+      const previousId = String(previous._id);
+
+      if (matchedIds.has(previousId)) {
+        throw makeError("Duplicate size option ID");
+      }
+
+      matchedIds.add(previousId);
+
+      const incomingCodes = new Set(
+        size.markets.map(market => market.countryCode)
+      );
+
+      const retainedMarkets = (previous.markets || [])
+        .filter(
+          market => !incomingCodes.has(market.countryCode)
+        )
+        .map(market => ({
+          ...market.toObject(),
+          isActive: false
+        }));
+
+      const markets = [
+        ...size.markets,
+        ...retainedMarkets
+      ];
+
+      updatedSizes.push({
+        ...size,
+        _id: previous._id,
+        markets,
+        stock: getTotalStock({ markets })
+      });
+    } else {
+      const { _id, ...sizeData } = size;
+      updatedSizes.push(sizeData);
+    }
+  }
+
+  for (const oldSize of oldSizes) {
+    if (!matchedIds.has(String(oldSize._id))) {
+      updatedSizes.push({
+        ...oldSize.toObject(),
+        isActive: false
       });
     }
-
-    throw error;
   }
+
+  existing.color = incoming.color;
+  existing.images = incoming.images || [];
+  existing.sizes = updatedSizes;
+  existing.isActive = incoming.isActive !== false;
+
+  await existing.save({ session });
 }
 
 async function update(id, data) {
   if (!mongoose.isValidObjectId(id)) {
-    throw makeError("Invalid product ID", 400);
+    throw makeError("Invalid product ID");
   }
 
   const { variants, ...productData } = data;
+  const session = await mongoose.startSession();
 
-  const product = await repository.update(id, productData);
+  let found = false;
 
-  if (!product) {
-    return null;
+  try {
+    await session.withTransaction(async () => {
+      const product = await Product.findById(id)
+        .session(session);
+
+      if (!product) {
+        found = false;
+        return;
+      }
+
+      found = true;
+
+      if (variants !== undefined) {
+        const pendingOrder = await Order.exists({
+          "items.productId": product._id,
+          stockReserved: true
+        }).session(session);
+
+        if (pendingOrder) {
+          throw makeError(
+            "Product variants cannot be edited while stock is reserved by an order.",
+            409
+          );
+        }
+
+        const preparedVariants = await prepareVariants(
+          variants,
+          session
+        );
+
+        const existingVariants = await ProductVariant.find({
+          productId: product._id
+        }).session(session);
+
+        const matchedIds = new Set();
+
+        for (const incoming of preparedVariants) {
+          const existing = incoming._id
+            ? existingVariants.find(
+                variant =>
+                  String(variant._id) === String(incoming._id)
+              )
+            : existingVariants.find(
+                variant =>
+                  normalize(variant.color) ===
+                  normalize(incoming.color)
+              );
+
+          if (incoming._id && !existing) {
+            throw makeError("Invalid product variant ID");
+          }
+
+          if (existing) {
+            const variantId = String(existing._id);
+
+            if (matchedIds.has(variantId)) {
+              throw makeError("Duplicate product variant ID");
+            }
+
+            matchedIds.add(variantId);
+
+            await updateExistingVariant(
+              existing,
+              incoming,
+              session
+            );
+          } else {
+            await ProductVariant.create(
+              [{
+                productId: product._id,
+                color: incoming.color,
+                images: incoming.images || [],
+                sizes: incoming.sizes.map(size => {
+                  const { _id, ...sizeData } = size;
+                  return sizeData;
+                }),
+                isActive: incoming.isActive !== false
+              }],
+              { session }
+            );
+          }
+        }
+
+        for (const existing of existingVariants) {
+          if (!matchedIds.has(String(existing._id))) {
+            existing.isActive = false;
+            await existing.save({ session });
+          }
+        }
+      }
+
+      product.set(productData);
+
+      await product.save({ session });
+    });
+
+    return found ? getById(id) : null;
+  } finally {
+    await session.endSession();
   }
-
-  if (variants !== undefined) {
-    await repository.deleteVariants(product._id);
-
-    if (variants.length) {
-      await repository.createVariants(
-        product._id,
-        variants
-      );
-    }
-  }
-
-  return getById(product._id);
 }
 
 async function deactivate(id) {
   if (!mongoose.isValidObjectId(id)) {
-    throw makeError("Invalid product ID", 400);
+    throw makeError("Invalid product ID");
   }
 
-  const product = await repository.deactivate(id);
+  const session = await mongoose.startSession();
 
-  if (!product) {
-    return null;
+  let product = null;
+
+  try {
+    await session.withTransaction(async () => {
+      product = await Product.findByIdAndUpdate(
+        id,
+        { isActive: false },
+        {
+          returnDocument: "after",
+          session
+        }
+      );
+
+      if (!product) return;
+
+      await ProductVariant.updateMany(
+        { productId: id },
+        { $set: { isActive: false } },
+        { session }
+      );
+    });
+
+    return product;
+  } finally {
+    await session.endSession();
   }
-
-  await repository.deactivateVariants(id);
-
-  return product;
 }
 
 async function deletePermanently(id) {
   if (!mongoose.isValidObjectId(id)) {
-    throw makeError("Invalid product ID", 400);
+    throw makeError("Invalid product ID");
   }
 
   const session = await mongoose.startSession();
@@ -13070,22 +16026,116 @@ FILE: D:\IDEs\e-commerce\estee\backend\src\modules\products\products.validation.
 ==================================================
 const { z } = require("zod");
 
+const moneySchema = z.number().finite().nonnegative();
+
+const marketSchema = z.object({
+  countryCode: z.string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}$/),
+
+  currency: z.string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/),
+
+  price: moneySchema,
+
+  compareAtPrice: moneySchema
+    .nullable()
+    .optional(),
+
+  stock: z.number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(0),
+
+  isActive: z.boolean().default(true)
+}).superRefine((market, ctx) => {
+  if (
+    market.compareAtPrice != null &&
+    market.compareAtPrice < market.price
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["compareAtPrice"],
+      message: "Compare-at price cannot be lower than selling price"
+    });
+  }
+});
+
+const marketsSchema = z.array(marketSchema)
+  .min(1, "At least one market is required")
+  .superRefine((markets, ctx) => {
+    const countries = new Set();
+
+    markets.forEach((market, index) => {
+      if (countries.has(market.countryCode)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "countryCode"],
+          message: "Duplicate country configuration"
+        });
+      }
+
+      countries.add(market.countryCode);
+    });
+  });
+
 const sizeOptionSchema = z.object({
-  size: z.string().trim().min(1, "Size is required"),
-  sku: z.string().trim().optional(),
-  price: z.coerce.number().nonnegative(),
-  compareAtPrice: z.coerce.number().nonnegative().nullable().optional(),
-  weightGrams: z.coerce.number().int().positive({
-    message: "Weight must be greater than 0 grams"
-  }),
-  stock: z.coerce.number().int().nonnegative().default(0),
+  _id: z.string()
+    .regex(/^[a-fA-F0-9]{24}$/)
+    .optional(),
+
+  size: z.string()
+    .trim()
+    .min(1, "Size is required"),
+
+  sku: z.string()
+    .trim()
+    .optional(),
+
+  price: z.coerce.number()
+    .nonnegative()
+    .optional(),
+
+  compareAtPrice: z.coerce.number()
+    .nonnegative()
+    .nullable()
+    .optional(),
+
+  weightGrams: z.coerce.number()
+    .int()
+    .positive({
+      message: "Weight must be greater than 0 grams"
+    }),
+
+  stock: z.coerce.number()
+    .int()
+    .nonnegative()
+    .optional(),
+
+  markets: marketsSchema,
+
   isActive: z.boolean().default(true)
 });
 
 const productVariantSchema = z.object({
-  color: z.string().trim().min(1, "Colour is required"),
-  images: z.array(z.string().url()).default([]),
-  sizes: z.array(sizeOptionSchema).min(1),
+  _id: z.string()
+    .regex(/^[a-fA-F0-9]{24}$/)
+    .optional(),
+
+  color: z.string()
+    .trim()
+    .min(1, "Colour is required"),
+
+  images: z.array(z.string().url())
+    .default([]),
+
+  sizes: z.array(sizeOptionSchema)
+    .min(1),
+
   isActive: z.boolean().default(true)
 });
 
@@ -16384,6 +19434,447 @@ module.exports = router;
 
 
 ==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\scripts\cleanup-test-orders.js
+==================================================
+require("dotenv").config();
+
+const mongoose = require("mongoose");
+const Order = require("../models/Order");
+const ProductVariant = require("../models/ProductVariant");
+const PaymentTransaction = require("../models/PaymentTransaction");
+
+const {
+  releaseCouponReservation
+} = require("../modules/coupons/coupons.redemption.service");
+
+const apply = process.argv.includes("--apply");
+
+const ORDER_IDS = [
+  "6b128af19c6de403f2c41fc3",
+  "6b12cfa508484f11c87f4353",
+  "6b13ace1b151f159b34c2ed8",
+  "6b13c3644e4512d29b0b4464",
+  "6b1bd87a29af8a45e0b702ff",
+  "6b1bde3829af8a45e0b70324",
+  "6b1be053d6949584af29e7bf",
+  "6b1d2dfe854233533e47ac4f",
+  "6b1d344e10136fe3c16a365e"
+];
+
+async function processOrders(session) {
+  const orders = await Order.find({
+    _id: { $in: ORDER_IDS },
+    stockReserved: true
+  }).session(session);
+
+  let restoredUnits = 0;
+  let cancelledOrders = 0;
+
+  for (const order of orders) {
+    if (
+      order.paymentStatus !== "pending" ||
+      !["pending", "delivered"].includes(order.status) ||
+      order.paymentMethod !== "stripe"
+    ) {
+      throw new Error(
+        `Unexpected order status: ${order.orderNumber}`
+      );
+    }
+
+    if (
+      !order.stockReservationExpiresAt ||
+      new Date(order.stockReservationExpiresAt) > new Date()
+    ) {
+      throw new Error(
+        `Reservation not expired: ${order.orderNumber}`
+      );
+    }
+
+    const payments = await PaymentTransaction.find({
+      orderId: order._id
+    }).session(session);
+
+    if (!payments.length) {
+      throw new Error(
+        `Missing payment record: ${order.orderNumber}`
+      );
+    }
+
+    for (const payment of payments) {
+      if (
+        payment.transactionType !== "payment" ||
+        !["initiated", "pending", "failed", "cancelled"]
+          .includes(payment.status) ||
+        payment.paidAt
+      ) {
+        throw new Error(
+          `Payment requires review: ${order.orderNumber}`
+        );
+      }
+    }
+
+    for (const item of order.items) {
+      if (
+        !Number.isSafeInteger(item.quantity) ||
+        item.quantity <= 0
+      ) {
+        throw new Error("Invalid item quantity");
+      }
+
+      const variant = await ProductVariant.findOne({
+        _id: item.variantId,
+        productId: item.productId
+      }).session(session);
+
+      if (!variant) {
+        throw new Error(
+          `Variant not found: ${item.productName}`
+        );
+      }
+
+      const size = variant.sizes.id(item.sizeOptionId);
+
+      if (!size) {
+        throw new Error(
+          `Size not found: ${item.productName}`
+        );
+      }
+
+      if (size.markets?.length) {
+        throw new Error(
+          "Market migration already started"
+        );
+      }
+
+      if (
+        !Number.isSafeInteger(size.stock) ||
+        size.stock < 0
+      ) {
+        throw new Error("Invalid existing stock");
+      }
+
+      if (apply) {
+        const result = await ProductVariant.updateOne(
+          {
+            _id: item.variantId,
+            productId: item.productId,
+            sizes: {
+              $elemMatch: {
+                _id: item.sizeOptionId,
+                "markets.0": { $exists: false }
+              }
+            }
+          },
+          {
+            $inc: {
+              "sizes.$.stock": item.quantity
+            }
+          },
+          { session }
+        );
+
+        if (result.matchedCount !== 1) {
+          throw new Error(
+            `Stock restoration failed: ${item.productName}`
+          );
+        }
+      }
+
+      restoredUnits += item.quantity;
+
+      console.log(
+        `${apply ? "Restored" : "Will restore"}:`,
+        item.productName,
+        `Quantity: ${item.quantity}`
+      );
+    }
+
+    if (apply) {
+      await releaseCouponReservation(
+        order._id,
+        "Unpaid development test order cleanup",
+        session
+      );
+
+      await PaymentTransaction.updateMany(
+        {
+          orderId: order._id,
+          transactionType: "payment"
+        },
+        {
+          $set: {
+            status: "cancelled",
+            failureCode: "TEST_ORDER_CLEANUP",
+            failureMessage:
+              "Manually verified unpaid test order"
+          }
+        },
+        { session }
+      );
+
+      order.status = "cancelled";
+      order.paymentStatus = "failed";
+      order.stockReserved = false;
+      order.stockReservationExpiresAt = null;
+
+      await order.save({ session });
+    }
+
+    cancelledOrders++;
+  }
+
+  return {
+    success: true,
+    mode: apply ? "APPLIED" : "DRY_RUN",
+    cancelledOrders,
+    restoredUnits
+  };
+}
+
+async function run() {
+  await mongoose.connect(process.env.MONGO_URI);
+
+  console.log("MongoDB connected");
+  console.log("Mode:", apply ? "APPLY" : "DRY RUN");
+
+  let result;
+
+  if (apply) {
+    const session = await mongoose.startSession();
+
+    try {
+      await session.withTransaction(async () => {
+        result = await processOrders(session);
+      });
+    } finally {
+      await session.endSession();
+    }
+  } else {
+    result = await processOrders(null);
+  }
+
+  result.remainingReservedOrders =
+    await Order.countDocuments({
+      stockReserved: true
+    });
+
+  console.log(JSON.stringify(result, null, 2));
+}
+
+run()
+  .catch(error => {
+    console.error("Cleanup failed:", error.message);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await mongoose.disconnect();
+  });
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\scripts\migrate-market-inventory.js
+==================================================
+require("dotenv").config();
+
+const mongoose = require("mongoose");
+const connectDB = require("../config/db");
+const ProductVariant = require("../models/ProductVariant");
+const ShippingRate = require("../models/ShippingRate");
+const Order = require("../models/Order");
+
+const apply = process.argv.includes("--apply");
+
+async function migrate() {
+  await connectDB();
+
+  const primary = await ShippingRate.findOne({
+    isPrimary: true,
+    isActive: true
+  }).lean();
+
+  if (!primary) {
+    throw new Error("Active primary market not found");
+  }
+
+  if (
+    primary.countryCode !== "AU" ||
+    primary.currency !== "AUD"
+  ) {
+    throw new Error(
+      "Migration expects Australia (AUD) as the primary market"
+    );
+  }
+
+  const reservedOrders = await Order.countDocuments({
+    stockReserved: true
+  });
+
+  if (reservedOrders > 0) {
+    throw new Error(
+      `Migration blocked: ${reservedOrders} orders have reserved stock`
+    );
+  }
+
+  const variants = await ProductVariant.collection
+    .find({})
+    .toArray();
+
+  const operations = [];
+
+  let migratedSizes = 0;
+  let skippedSizes = 0;
+  let migratedStock = 0;
+
+  for (const variant of variants) {
+    let changed = false;
+
+    const sizes = (variant.sizes || []).map(size => {
+      if (
+        Array.isArray(size.markets) &&
+        size.markets.length > 0
+      ) {
+        skippedSizes++;
+        return size;
+      }
+
+      const price = size.price;
+      const stock = size.stock ?? 0;
+      const compareAtPrice = size.compareAtPrice ?? null;
+
+      if (
+        typeof price !== "number" ||
+        !Number.isFinite(price) ||
+        price < 0
+      ) {
+        throw new Error(
+          `Invalid legacy price: ${variant._id}/${size._id}`
+        );
+      }
+
+      if (
+        !Number.isSafeInteger(stock) ||
+        stock < 0
+      ) {
+        throw new Error(
+          `Invalid legacy stock: ${variant._id}/${size._id}`
+        );
+      }
+
+      if (
+        compareAtPrice !== null &&
+        (
+          !Number.isFinite(compareAtPrice) ||
+          compareAtPrice < price
+        )
+      ) {
+        throw new Error(
+          `Invalid compare-at price: ${variant._id}/${size._id}`
+        );
+      }
+
+      changed = true;
+      migratedSizes++;
+      migratedStock += stock;
+
+      console.log(
+        `${variant.color} / ${size.size}: ` +
+        `AUD ${price}, stock ${stock}`
+      );
+
+      return {
+        ...size,
+        markets: [
+          {
+            countryCode: primary.countryCode,
+            currency: primary.currency,
+            price,
+            compareAtPrice,
+            stock,
+            isActive: size.isActive !== false
+          }
+        ]
+      };
+    });
+
+    if (changed) {
+      operations.push({
+        updateOne: {
+          filter: {
+            _id: variant._id,
+            sizes: variant.sizes
+          },
+          update: {
+            $set: {
+              sizes,
+              updatedAt: new Date()
+            }
+          }
+        }
+      });
+    }
+  }
+
+  if (apply && operations.length) {
+    const session = await mongoose.startSession();
+
+    try {
+      await session.withTransaction(async () => {
+        const pending = await Order.countDocuments({
+          stockReserved: true
+        }).session(session);
+
+        if (pending > 0) {
+          throw new Error("Active stock reservations found");
+        }
+
+        const result =
+          await ProductVariant.collection.bulkWrite(
+            operations,
+            {
+              ordered: true,
+              session
+            }
+          );
+
+        if (result.matchedCount !== operations.length) {
+          throw new Error(
+            "Inventory changed during migration. No changes committed."
+          );
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        success: true,
+        mode: apply ? "APPLIED" : "DRY_RUN",
+        countryCode: primary.countryCode,
+        currency: primary.currency,
+        totalVariants: variants.length,
+        affectedVariants: operations.length,
+        migratedSizes,
+        skippedSizes,
+        migratedStock
+      },
+      null,
+      2
+    )
+  );
+}
+
+migrate()
+  .catch(error => {
+    console.error("Migration failed:", error.message);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await mongoose.disconnect();
+  });
+
+==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\services\cloudinary.service.js
 ==================================================
 const cloudinary = require("../config/cloudinary");
@@ -16525,6 +20016,454 @@ main()
   })
   .finally(() => mongoose.disconnect());
 
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\utils\market-stock.js
+==================================================
+const mongoose = require("mongoose");
+const ProductVariant = require("../models/ProductVariant");
+
+function stockError(message, statusCode = 409) {
+  return Object.assign(new Error(message), {
+    statusCode
+  });
+}
+
+function validateItem(item) {
+  if (
+    !mongoose.isValidObjectId(item.productId) ||
+    !mongoose.isValidObjectId(item.variantId) ||
+    !mongoose.isValidObjectId(item.sizeOptionId)
+  ) {
+    throw stockError("Invalid inventory item", 400);
+  }
+
+  if (
+    !Number.isSafeInteger(item.quantity) ||
+    item.quantity <= 0
+  ) {
+    throw stockError("Invalid stock quantity", 400);
+  }
+}
+
+function validateMarket(countryCode, currency) {
+  const code = String(countryCode || "")
+    .trim()
+    .toUpperCase();
+
+  const selectedCurrency = String(currency || "")
+    .trim()
+    .toUpperCase();
+
+  if (
+    !/^[A-Z]{2}$/.test(code) ||
+    !/^[A-Z]{3}$/.test(selectedCurrency)
+  ) {
+    throw stockError("Invalid inventory market", 400);
+  }
+
+  return {
+    countryCode: code,
+    currency: selectedCurrency
+  };
+}
+
+function requireTransaction(session) {
+  if (!session || !session.inTransaction()) {
+    throw stockError(
+      "Inventory operations require a database transaction",
+      500
+    );
+  }
+}
+
+async function reserveMarketStock(
+  items,
+  countryCode,
+  currency,
+  session
+) {
+  requireTransaction(session);
+
+  const market = validateMarket(
+    countryCode,
+    currency
+  );
+
+  for (const item of items) {
+    validateItem(item);
+
+    const result = await ProductVariant.updateOne(
+      {
+        _id: item.variantId,
+        productId: item.productId,
+        isActive: true,
+
+        sizes: {
+          $elemMatch: {
+            _id: item.sizeOptionId,
+            isActive: true,
+
+            markets: {
+              $elemMatch: {
+                countryCode: market.countryCode,
+                currency: market.currency,
+                isActive: true,
+                stock: { $gte: item.quantity }
+              }
+            }
+          }
+        }
+      },
+      {
+        $inc: {
+          "sizes.$[size].markets.$[market].stock":
+            -item.quantity,
+
+          "sizes.$[size].stock":
+            -item.quantity
+        }
+      },
+      {
+        arrayFilters: [
+          {
+            "size._id": item.sizeOptionId,
+            "size.isActive": true
+          },
+          {
+            "market.countryCode": market.countryCode,
+            "market.currency": market.currency,
+            "market.isActive": true,
+            "market.stock": { $gte: item.quantity }
+          }
+        ],
+        session
+      }
+    );
+
+    if (result.modifiedCount !== 1) {
+      throw stockError(
+        `Insufficient stock for ${
+          item.productName || "selected product"
+        } in ${market.countryCode}`
+      );
+    }
+  }
+}
+
+async function restoreMarketStock(
+  items,
+  countryCode,
+  currency,
+  session
+) {
+  requireTransaction(session);
+
+  const market = validateMarket(
+    countryCode,
+    currency
+  );
+
+  for (const item of items) {
+    validateItem(item);
+
+    const result = await ProductVariant.updateOne(
+      {
+        _id: item.variantId,
+        productId: item.productId,
+
+        sizes: {
+          $elemMatch: {
+            _id: item.sizeOptionId,
+
+            markets: {
+              $elemMatch: {
+                countryCode: market.countryCode,
+                currency: market.currency
+              }
+            }
+          }
+        }
+      },
+      {
+        $inc: {
+          "sizes.$[size].markets.$[market].stock":
+            item.quantity,
+
+          "sizes.$[size].stock":
+            item.quantity
+        }
+      },
+      {
+        arrayFilters: [
+          {
+            "size._id": item.sizeOptionId
+          },
+          {
+            "market.countryCode": market.countryCode,
+            "market.currency": market.currency
+          }
+        ],
+        session
+      }
+    );
+
+    if (result.modifiedCount !== 1) {
+      throw stockError(
+        `Unable to restore stock for ${
+          item.productName || "selected product"
+        } in ${market.countryCode}`
+      );
+    }
+  }
+}
+
+module.exports = {
+  reserveMarketStock,
+  restoreMarketStock
+};
+
+==================================================
+FILE: D:\IDEs\e-commerce\estee\backend\src\utils\market.js
+==================================================
+const ShippingRate = require("../models/ShippingRate");
+
+function marketError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function normalizeCountryCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function normalizeCurrency(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+async function getConfiguredMarkets(session = null) {
+  const query = ShippingRate.find({
+    isActive: true
+  }).select(
+    "country countryCode currency locale flag isPrimary"
+  );
+
+  if (session) {
+    query.session(session);
+  }
+
+  return query.lean();
+}
+
+async function resolveMarket(
+  countryCode,
+  session = null
+) {
+  const code = normalizeCountryCode(countryCode);
+
+  if (!/^[A-Z]{2}$/.test(code)) {
+    throw marketError("A valid country code is required");
+  }
+
+  const query = ShippingRate.findOne({
+    countryCode: code,
+    isActive: true
+  });
+
+  if (session) {
+    query.session(session);
+  }
+
+  const market = await query.lean();
+
+  if (!market) {
+    throw marketError(
+      "The selected market is unavailable"
+    );
+  }
+
+  return market;
+}
+
+async function validateMarketConfigurations(
+  variants,
+  session = null
+) {
+  const countries = await getConfiguredMarkets(session);
+
+  const countryMap = new Map(
+    countries.map(country => [
+      normalizeCountryCode(country.countryCode),
+      country
+    ])
+  );
+
+  for (const variant of variants || []) {
+    for (const size of variant.sizes || []) {
+      const markets = size.markets || [];
+      const seen = new Set();
+
+      if (!markets.length) {
+        throw marketError(
+          `At least one market is required for ${variant.color} / ${size.size}`
+        );
+      }
+
+      for (const market of markets) {
+        const code = normalizeCountryCode(
+          market.countryCode
+        );
+
+        const configuredCountry = countryMap.get(code);
+
+        if (seen.has(code)) {
+          throw marketError(
+            `Duplicate market ${code} for ${size.size}`
+          );
+        }
+
+        seen.add(code);
+
+        if (!configuredCountry) {
+          throw marketError(
+            `Market ${code} is not configured or active`
+          );
+        }
+
+        if (
+          normalizeCurrency(market.currency) !==
+          normalizeCurrency(configuredCountry.currency)
+        ) {
+          throw marketError(
+            `Invalid currency for ${configuredCountry.country}`
+          );
+        }
+
+        if (
+          typeof market.price !== "number" ||
+          !Number.isFinite(market.price) ||
+          market.price < 0
+        ) {
+          throw marketError(
+            `A valid manual price is required for ${code}`
+          );
+        }
+
+        if (
+          !Number.isSafeInteger(market.stock) ||
+          market.stock < 0
+        ) {
+          throw marketError(
+            `Invalid stock quantity for ${code}`
+          );
+        }
+
+        if (
+          market.compareAtPrice != null &&
+          (
+            !Number.isFinite(market.compareAtPrice) ||
+            market.compareAtPrice < market.price
+          )
+        ) {
+          throw marketError(
+            `Invalid compare-at price for ${code}`
+          );
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+function getSizeMarket(size, countryCode) {
+  const code = normalizeCountryCode(countryCode);
+
+  return (size?.markets || []).find(
+    market =>
+      normalizeCountryCode(market.countryCode) === code
+  ) || null;
+}
+
+function getMarketAvailability(size, countryCode) {
+  const market = getSizeMarket(size, countryCode);
+
+  if (
+    !size ||
+    size.isActive === false ||
+    !market ||
+    market.isActive === false
+  ) {
+    return {
+      countryCode: normalizeCountryCode(countryCode),
+      currency: market?.currency || null,
+      price: null,
+      compareAtPrice: null,
+      stock: 0,
+      isAvailable: false,
+      isSoldOut: false
+    };
+  }
+
+  return {
+    countryCode: market.countryCode,
+    currency: market.currency,
+    price: market.price,
+    compareAtPrice: market.compareAtPrice ?? null,
+    stock: market.stock,
+    isAvailable: true,
+    isSoldOut: market.stock <= 0
+  };
+}
+
+function getTotalStock(size) {
+  return (size?.markets || []).reduce(
+    (total, market) =>
+      total + Number(market.stock || 0),
+    0
+  );
+}
+
+function assertDeliveryMarket(market, address) {
+  const deliveryCountry = String(
+    address?.country || ""
+  ).trim().toLowerCase();
+
+  const marketCountry = String(
+    market?.country || ""
+  ).trim().toLowerCase();
+
+  const marketCode = String(
+    market?.countryCode || ""
+  ).trim().toLowerCase();
+
+  if (
+    !deliveryCountry ||
+    (
+      deliveryCountry !== marketCountry &&
+      deliveryCountry !== marketCode
+    )
+  ) {
+    throw marketError(
+      "Delivery country must match the selected shopping country"
+    );
+  }
+
+  return true;
+}
+
+module.exports = {
+  normalizeCountryCode,
+  normalizeCurrency,
+  getConfiguredMarkets,
+  resolveMarket,
+  validateMarketConfigurations,
+  getSizeMarket,
+  getMarketAvailability,
+  getTotalStock,
+  assertDeliveryMarket
+};
 
 ==================================================
 FILE: D:\IDEs\e-commerce\estee\backend\src\utils\money.js
@@ -16860,4 +20799,5 @@ module.exports = {
   uploadImage,
   uploadSiteImage,
 };
+
 

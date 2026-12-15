@@ -335,7 +335,7 @@ const orderSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ["stripe", "cod"],
+    enum: ["stripe", "razorpay", "cod"],
     required: true
   },
   paymentStatus: {

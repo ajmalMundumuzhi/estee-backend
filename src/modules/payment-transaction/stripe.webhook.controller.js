@@ -23,6 +23,13 @@ const {
 
 function validateMetadata(stripeSession, transaction) {
   if (
+    transaction.paymentMethod !== "stripe" ||
+    transaction.transactionType !== "payment"
+  ) {
+    throw new Error("Invalid Stripe transaction");
+  }
+
+  if (
     stripeSession.metadata?.transactionId !==
       transaction._id.toString() ||
     stripeSession.metadata?.orderId !==
@@ -30,6 +37,32 @@ function validateMetadata(stripeSession, transaction) {
   ) {
     throw new Error(
       "Stripe session metadata does not match transaction"
+    );
+  }
+}
+
+function validateStripeOrder(order, transaction) {
+  if (order.paymentMethod !== "stripe") {
+    throw new Error(
+      "Stripe webhook cannot modify a non-Stripe order"
+    );
+  }
+
+  if (
+    String(order.customerId) !==
+    String(transaction.customerId)
+  ) {
+    throw new Error(
+      "Payment transaction customer does not match order"
+    );
+  }
+
+  if (
+    String(order._id) !==
+    String(transaction.orderId)
+  ) {
+    throw new Error(
+      "Payment transaction does not match order"
     );
   }
 }
@@ -86,11 +119,12 @@ async function markPaymentSucceeded(stripeSession) {
 
   try {
     await session.withTransaction(async () => {
-      const transaction = await PaymentTransaction.findOne({
-        stripeCheckoutSessionId: stripeSession.id,
-        paymentMethod: "stripe",
-        transactionType: "payment"
-      }).session(session);
+      const transaction =
+        await PaymentTransaction.findOne({
+          stripeCheckoutSessionId: stripeSession.id,
+          paymentMethod: "stripe",
+          transactionType: "payment"
+        }).session(session);
 
       if (!transaction) {
         throw new Error(
@@ -124,6 +158,11 @@ async function markPaymentSucceeded(stripeSession) {
         throw new Error("Order not found");
       }
 
+      validateStripeOrder(
+        order,
+        transaction
+      );
+
       validateStripePayment(
         order.totalAmount,
         order.currency,
@@ -131,7 +170,13 @@ async function markPaymentSucceeded(stripeSession) {
         stripeSession.currency
       );
 
-      if (transaction.status === "succeeded") {
+      if (
+        [
+          "succeeded",
+          "refunded",
+          "partially_refunded"
+        ].includes(transaction.status)
+      ) {
         return;
       }
 
@@ -199,7 +244,6 @@ async function markPaymentSucceeded(stripeSession) {
         transaction.paidAt || new Date();
 
       transaction.failureCode = null;
-
       transaction.failureMessage = null;
 
       await transaction.save({
@@ -250,7 +294,6 @@ async function releaseReservedStock(
   );
 
   order.stockReserved = false;
-
   order.stockReservationExpiresAt = null;
 }
 
@@ -283,15 +326,20 @@ async function markPaymentFailed(
 
   try {
     await session.withTransaction(async () => {
-      const transaction = await PaymentTransaction.findOne({
-        stripeCheckoutSessionId: stripeSession.id,
-        paymentMethod: "stripe",
-        transactionType: "payment"
-      }).session(session);
+      const transaction =
+        await PaymentTransaction.findOne({
+          stripeCheckoutSessionId: stripeSession.id,
+          paymentMethod: "stripe",
+          transactionType: "payment"
+        }).session(session);
 
       if (
         !transaction ||
-        transaction.status === "succeeded"
+        [
+          "succeeded",
+          "refunded",
+          "partially_refunded"
+        ].includes(transaction.status)
       ) {
         return;
       }
@@ -305,8 +353,16 @@ async function markPaymentFailed(
         transaction.orderId
       ).session(session);
 
+      if (!order) {
+        return;
+      }
+
+      validateStripeOrder(
+        order,
+        transaction
+      );
+
       if (
-        !order ||
         [
           "paid",
           "refunded",
@@ -359,7 +415,6 @@ async function markPaymentFailed(
       );
 
       order.paymentStatus = "failed";
-
       order.status = "cancelled";
 
       await order.save({
@@ -437,6 +492,9 @@ async function handleWebhook(req, res) {
           event.data.object,
           "Checkout session expired"
         );
+        break;
+
+      default:
         break;
     }
 

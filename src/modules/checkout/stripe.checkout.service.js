@@ -13,6 +13,18 @@ const {
 );
 
 async function createStripeCheckout(userId, data) {
+  if (
+    data.paymentMethod &&
+    data.paymentMethod !== "stripe"
+  ) {
+    throw Object.assign(
+      new Error(
+        "This checkout endpoint only supports Stripe"
+      ),
+      { statusCode: 400 }
+    );
+  }
+
   const checkout = await buildCheckoutForStripe(
     userId,
     data
@@ -21,22 +33,32 @@ async function createStripeCheckout(userId, data) {
   const order = await createOrder({
     customerId: userId,
 
-    addressId: checkout.address._id.toString(),
+    paymentMethod: "stripe",
 
-    countryCode: checkout.countryCode,
+    addressId:
+      checkout.address._id.toString(),
 
-    currency: checkout.currency,
+    countryCode:
+      checkout.countryCode,
 
-    couponCode: data.couponCode || undefined,
+    currency:
+      checkout.currency,
+
+    couponCode:
+      data.couponCode || undefined,
 
     items: checkout.items.map(item => ({
-      productId: item.productId.toString(),
+      productId:
+        item.productId.toString(),
 
-      variantId: item.variantId.toString(),
+      variantId:
+        item.variantId.toString(),
 
-      sizeOptionId: item.sizeOptionId.toString(),
+      sizeOptionId:
+        item.sizeOptionId.toString(),
 
-      quantity: item.quantity
+      quantity:
+        item.quantity
     }))
   });
 
@@ -50,15 +72,20 @@ async function createStripeCheckout(userId, data) {
 
     orderId: order._id,
 
+    paymentMethod: "stripe",
+
     checkoutSessionId:
       payment.checkoutSessionId ||
       payment.sessionId,
 
-    countryCode: order.countryCode,
+    countryCode:
+      order.countryCode,
 
-    currency: order.currency,
+    currency:
+      order.currency,
 
-    amount: order.totalAmount
+    amount:
+      order.totalAmount
   };
 }
 

@@ -33,6 +33,10 @@ const optionalCouponCodeSchema = z
   .transform(value => value || null);
 
 const createOrderSchema = z.object({
+  paymentMethod: z
+    .enum(["stripe", "razorpay"])
+    .default("stripe"),
+
   addressId: objectId,
 
   countryCode: countryCodeSchema,

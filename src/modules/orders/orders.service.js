@@ -32,6 +32,14 @@ const {
   toStripeMinorUnits
 } = require("../../utils/stripe-money");
 
+const {
+  assertRazorpayAvailable
+} = require("../payment-transaction/razorpay.client");
+
+const {
+  toRazorpayMinorUnits
+} = require("../../utils/razorpay-money");
+
 function createError(message, statusCode = 400) {
   return Object.assign(new Error(message), {
     statusCode
@@ -242,6 +250,17 @@ async function createOrder(data) {
     );
   }
 
+  const paymentMethod =
+    data.paymentMethod || "stripe";
+
+  if (
+    !["stripe", "razorpay"].includes(paymentMethod)
+  ) {
+    throw createError(
+      "Unsupported payment method"
+    );
+  }
+
   const requestedCountryCode = String(
     data.countryCode || ""
   ).trim().toUpperCase();
@@ -342,6 +361,13 @@ async function createOrder(data) {
         );
       }
 
+      if (paymentMethod === "razorpay") {
+        assertRazorpayAvailable(
+          countryCode,
+          currency
+        );
+      }
+
       const orderId =
         new mongoose.Types.ObjectId();
 
@@ -416,10 +442,17 @@ async function createOrder(data) {
         );
       }
 
-      toStripeMinorUnits(
-        totals.totalAmount,
-        currency
-      );
+      if (paymentMethod === "razorpay") {
+        toRazorpayMinorUnits(
+          totals.totalAmount,
+          currency
+        );
+      } else {
+        toStripeMinorUnits(
+          totals.totalAmount,
+          currency
+        );
+      }
 
       await reserveMarketStock(
         pricing.items,
@@ -552,8 +585,7 @@ async function createOrder(data) {
 
         ...totals,
 
-        paymentMethod:
-          "stripe",
+        paymentMethod,
 
         paymentStatus:
           "pending",
@@ -625,7 +657,7 @@ async function updateOrder(id, data) {
 
         if (order.paymentTransactionId) {
           throw createError(
-            "Cancel the associated Stripe checkout before cancelling this order",
+            "Resolve the associated payment checkout before cancelling this order",
             409
           );
         }
@@ -651,7 +683,9 @@ async function updateOrder(id, data) {
           "shipped",
           "delivered"
         ].includes(data.status) &&
-        order.paymentMethod === "stripe" &&
+        ["stripe", "razorpay"].includes(
+          order.paymentMethod
+        ) &&
         order.paymentStatus !== "paid"
       ) {
         throw createError(

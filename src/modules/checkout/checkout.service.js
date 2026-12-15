@@ -8,12 +8,21 @@ const {
 } = require("../coupons/coupons.cart.service");
 
 const {
+  resolveMarket,
+  assertDeliveryMarket
+} = require("../../utils/market");
+
+const {
   BASE_CURRENCY,
   normalizeCurrency,
   roundMoney,
   convertMoney,
   sumMoney
 } = require("../../utils/money");
+
+const {
+  isRazorpayAvailable
+} = require("../payment-transaction/razorpay.client");
 
 function createError(message, statusCode = 400) {
   return Object.assign(new Error(message), {
@@ -40,7 +49,35 @@ async function buildCheckout(
     );
   }
 
-  const user = await repository.findUser(userId);
+  const countryCode = String(
+    data.countryCode || ""
+  ).trim().toUpperCase();
+
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    throw createError(
+      "A valid shopping country is required"
+    );
+  }
+
+  const market = await resolveMarket(
+    countryCode,
+    session
+  );
+
+  const currency = normalizeCurrency(
+    data.currency
+  );
+
+  if (currency !== market.currency) {
+    throw createError(
+      "Selected currency does not match the shopping country"
+    );
+  }
+
+  const user = await repository.findUser(
+    userId,
+    session
+  );
 
   if (!user || !user.isActive || !user.email) {
     throw createError(
@@ -51,7 +88,8 @@ async function buildCheckout(
 
   const address = await repository.findAddress(
     data.addressId,
-    userId
+    userId,
+    session
   );
 
   if (!address) {
@@ -61,13 +99,20 @@ async function buildCheckout(
     );
   }
 
+  assertDeliveryMarket(
+    market,
+    address
+  );
+
   const cart = await repository.findCart(
     userId,
     session
   );
 
   if (!cart || !cart.items?.length) {
-    throw createError("Your cart is empty");
+    throw createError(
+      "Your cart is empty"
+    );
   }
 
   const items = cart.items.map(item => ({
@@ -77,23 +122,42 @@ async function buildCheckout(
     quantity: item.quantity
   }));
 
-  const currency = normalizeCurrency(
-    data.currency
-  );
-
   const pricing = await buildCartPricing({
     items,
     country: address.country,
+    countryCode,
     city: address.city,
     currency,
     session
   });
+
+  if (
+    pricing.countryCode !== countryCode ||
+    pricing.currency !== currency
+  ) {
+    throw createError(
+      "Checkout market does not match the selected country"
+    );
+  }
+
+  for (const item of pricing.items) {
+    if (
+      item.countryCode !== countryCode ||
+      item.currency !== currency
+    ) {
+      throw createError(
+        "Cart contains an invalid inventory market"
+      );
+    }
+  }
 
   const settings =
     await repository.findPaymentSettings();
 
   return {
     ...pricing,
+
+    countryCode,
 
     user,
     address,
@@ -110,6 +174,11 @@ async function buildCheckout(
     paymentMethods: {
       stripe:
         process.env.STRIPE_ENABLED === "true",
+
+      razorpay: isRazorpayAvailable(
+        countryCode,
+        currency
+      ),
 
       cod:
         settings?.cod?.enabled === true
@@ -147,7 +216,10 @@ async function buildCheckoutForStripe(
     );
   }
 
-  if (checkout.totalAmount <= 0) {
+  if (
+    !Number.isFinite(checkout.totalAmount) ||
+    checkout.totalAmount <= 0
+  ) {
     throw createError(
       "Invalid checkout amount"
     );
@@ -255,7 +327,10 @@ async function createCodOrder(userId, data) {
         checkout.currency
       );
 
-      if (totalAmount <= 0) {
+      if (
+        !Number.isFinite(totalAmount) ||
+        totalAmount <= 0
+      ) {
         throw createError(
           "Invalid order amount"
         );
@@ -269,7 +344,30 @@ async function createCodOrder(userId, data) {
       const orderData = {
         orderNumber: createOrderNumber(),
 
-        items: checkout.items,
+        items: checkout.items.map(item => ({
+          productId: item.productId,
+          variantId: item.variantId,
+          sizeOptionId: item.sizeOptionId,
+
+          productName: item.productName,
+          image: item.image,
+          variantColor: item.variantColor,
+          selectedSize: item.selectedSize,
+          sku: item.sku,
+
+          countryCode: checkout.countryCode,
+          currency: checkout.currency,
+
+          quantity: item.quantity,
+          weightGrams: item.weightGrams,
+          totalWeightGrams: item.totalWeightGrams,
+
+          unitPriceAUD: item.unitPriceAUD,
+          unitPrice: item.unitPrice,
+
+          subtotalAUD: item.subtotalAUD,
+          subtotal: item.subtotal
+        })),
 
         customerId: userId,
 
@@ -310,10 +408,15 @@ async function createCodOrder(userId, data) {
             checkout.address.postalCode,
 
           country:
-            checkout.country
+            checkout.country,
+
+          countryCode:
+            checkout.countryCode
         },
 
         country: checkout.country,
+
+        countryCode: checkout.countryCode,
 
         city: checkout.address.city,
 

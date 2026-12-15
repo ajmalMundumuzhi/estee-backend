@@ -1,4 +1,3 @@
-
 const PaymentTransaction = require("../../models/PaymentTransaction");
 
 async function createTransaction(data) {
@@ -17,27 +16,65 @@ async function countTransactions(filter) {
   return PaymentTransaction.countDocuments(filter);
 }
 
-async function findTransactionById(id) {
-  return PaymentTransaction.findById(id);
+async function findTransactionById(id, session = null) {
+  const query = PaymentTransaction.findById(id);
+
+  if (session) {
+    query.session(session);
+  }
+
+  return query;
 }
 
 async function findByStripeSessionId(sessionId) {
   return PaymentTransaction.findOne({
-    stripeCheckoutSessionId: sessionId
+    stripeCheckoutSessionId: sessionId,
+    paymentMethod: "stripe",
+    transactionType: "payment"
   });
 }
 
-async function findByOrderId(orderId) {
+async function findByRazorpayOrderId(orderId) {
   return PaymentTransaction.findOne({
+    razorpayOrderId: orderId,
+    paymentMethod: "razorpay",
+    transactionType: "payment"
+  });
+}
+
+async function findByRazorpayPaymentId(paymentId) {
+  return PaymentTransaction.findOne({
+    razorpayPaymentId: paymentId,
+    paymentMethod: "razorpay",
+    transactionType: "payment"
+  });
+}
+
+async function findByOrderId(
+  orderId,
+  paymentMethod = null
+) {
+  const filter = {
     orderId,
     transactionType: "payment",
     status: {
       $in: ["initiated", "pending", "succeeded"]
     }
-  }).sort({ createdAt: -1 });
+  };
+
+  if (paymentMethod) {
+    filter.paymentMethod = paymentMethod;
+  }
+
+  return PaymentTransaction.findOne(filter)
+    .sort({ createdAt: -1 });
 }
 
-async function updateTransaction(id, data, options = {}) {
+async function updateTransaction(
+  id,
+  data,
+  options = {}
+) {
   return PaymentTransaction.findByIdAndUpdate(
     id,
     { $set: data },
@@ -55,6 +92,8 @@ module.exports = {
   countTransactions,
   findTransactionById,
   findByStripeSessionId,
+  findByRazorpayOrderId,
+  findByRazorpayPaymentId,
   findByOrderId,
   updateTransaction
 };

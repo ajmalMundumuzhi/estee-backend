@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Order = require("../../models/Order");
+const PaymentTransaction = require("../../models/PaymentTransaction");
 const repository = require("./payment.transactions.repository");
 const { getStripeClient } = require("./stripe.client");
 
@@ -18,17 +19,44 @@ const {
 } = require("../../utils/stripe-money");
 
 function makeError(message, statusCode = 400) {
-  return Object.assign(new Error(message), { statusCode });
+  return Object.assign(new Error(message), {
+    statusCode
+  });
 }
 
 function getFrontendUrl() {
   const url = process.env.CLIENT_URL;
 
   if (!url) {
-    throw makeError("CLIENT_URL is not configured", 500);
+    throw makeError(
+      "CLIENT_URL is not configured",
+      500
+    );
   }
 
   return url.trim().replace(/\/+$/, "");
+}
+
+function assertStripeOrder(order) {
+  if (order.paymentMethod !== "stripe") {
+    throw makeError(
+      "This order is not configured for Stripe payments",
+      409
+    );
+  }
+}
+
+function assertStripeTransaction(transaction) {
+  if (
+    !transaction ||
+    transaction.paymentMethod !== "stripe" ||
+    transaction.transactionType !== "payment"
+  ) {
+    throw makeError(
+      "Invalid Stripe payment transaction",
+      409
+    );
+  }
 }
 
 function validateOrder(order, customerId) {
@@ -36,27 +64,62 @@ function validateOrder(order, customerId) {
     throw makeError("Order not found", 404);
   }
 
-  if (order.customerId.toString() !== customerId.toString()) {
-    throw makeError("You are not authorized to pay for this order", 403);
+  if (
+    order.customerId.toString() !==
+    customerId.toString()
+  ) {
+    throw makeError(
+      "You are not authorized to pay for this order",
+      403
+    );
   }
+
+  assertStripeOrder(order);
 
   if (order.paymentStatus === "paid") {
-    throw makeError("This order has already been paid", 409);
+    throw makeError(
+      "This order has already been paid",
+      409
+    );
   }
 
-  if (["cancelled", "delivered", "shipped"].includes(order.status)) {
-    throw makeError("This order can no longer be paid", 400);
+  if (
+    ["refunded", "partially_refunded"].includes(
+      order.paymentStatus
+    )
+  ) {
+    throw makeError(
+      "This order cannot be paid again",
+      409
+    );
+  }
+
+  if (
+    ["cancelled", "delivered", "shipped"].includes(
+      order.status
+    )
+  ) {
+    throw makeError(
+      "This order can no longer be paid",
+      400
+    );
   }
 
   if (!order.stockReserved) {
-    throw makeError("The stock reservation for this order has expired", 409);
+    throw makeError(
+      "The stock reservation for this order has expired",
+      409
+    );
   }
 
   if (
     !order.stockReservationExpiresAt ||
     new Date(order.stockReservationExpiresAt) <= new Date()
   ) {
-    throw makeError("The stock reservation for this order has expired", 409);
+    throw makeError(
+      "The stock reservation for this order has expired",
+      409
+    );
   }
 
   if (
@@ -66,12 +129,23 @@ function validateOrder(order, customerId) {
     throw makeError("Invalid order amount");
   }
 
-  if (!/^[A-Z]{3}$/.test(String(order.currency || ""))) {
+  if (
+    !/^[A-Z]{3}$/.test(
+      String(order.currency || "")
+    )
+  ) {
     throw makeError("Invalid order currency");
   }
 
-  if (!/^[A-Z]{2}$/.test(String(order.countryCode || ""))) {
-    throw makeError("Invalid order inventory country", 409);
+  if (
+    !/^[A-Z]{2}$/.test(
+      String(order.countryCode || "")
+    )
+  ) {
+    throw makeError(
+      "Invalid order inventory country",
+      409
+    );
   }
 
   toStripeMinorUnits(
@@ -80,20 +154,55 @@ function validateOrder(order, customerId) {
   );
 }
 
-function validateTransactionAmount(order, transaction) {
+function validateTransactionAmount(
+  order,
+  transaction
+) {
+  assertStripeOrder(order);
+  assertStripeTransaction(transaction);
+
+  if (
+    String(transaction.orderId) !==
+    String(order._id)
+  ) {
+    throw makeError(
+      "Payment transaction does not match the order",
+      409
+    );
+  }
+
+  if (
+    String(transaction.customerId) !==
+    String(order.customerId)
+  ) {
+    throw makeError(
+      "Payment transaction customer does not match",
+      409
+    );
+  }
+
   validateStripePayment(
     order.totalAmount,
     order.currency,
+
     toStripeMinorUnits(
       transaction.amount,
       transaction.currency
     ),
+
     transaction.currency
   );
 }
 
-function validateCheckoutSession(order, transaction, session) {
-  validateTransactionAmount(order, transaction);
+function validateCheckoutSession(
+  order,
+  transaction,
+  session
+) {
+  validateTransactionAmount(
+    order,
+    transaction
+  );
 
   validateStripePayment(
     order.totalAmount,
@@ -103,37 +212,109 @@ function validateCheckoutSession(order, transaction, session) {
   );
 
   if (
-    session.metadata?.orderId !== order._id.toString() ||
-    session.metadata?.transactionId !== transaction._id.toString()
+    session.metadata?.orderId !==
+      order._id.toString() ||
+    session.metadata?.transactionId !==
+      transaction._id.toString()
   ) {
     throw makeError(
       "Stripe checkout session does not match the order",
       409
     );
   }
+
+  if (
+    session.metadata?.countryCode &&
+    session.metadata.countryCode !== order.countryCode
+  ) {
+    throw makeError(
+      "Stripe checkout inventory country does not match",
+      409
+    );
+  }
 }
 
 async function getOrCreateTransaction(order) {
-  let transaction = await repository.findByOrderId(order._id);
+  assertStripeOrder(order);
+
+  let transaction;
+
+  if (order.paymentTransactionId) {
+    transaction =
+      await PaymentTransaction.findById(
+        order.paymentTransactionId
+      );
+
+    if (!transaction) {
+      throw makeError(
+        "Associated payment transaction was not found",
+        409
+      );
+    }
+
+    assertStripeTransaction(transaction);
+
+    validateTransactionAmount(
+      order,
+      transaction
+    );
+  } else {
+    transaction =
+      await PaymentTransaction.findOne({
+        orderId: order._id,
+        paymentMethod: "stripe",
+        transactionType: "payment"
+      }).sort({
+        createdAt: -1
+      });
+  }
 
   if (transaction?.status === "succeeded") {
-    throw makeError("This order has already been paid", 409);
+    throw makeError(
+      "This order has already been paid",
+      409
+    );
+  }
+
+  if (
+    transaction &&
+    ["refunded", "partially_refunded"].includes(
+      transaction.status
+    )
+  ) {
+    throw makeError(
+      "This payment requires separate refund handling",
+      409
+    );
   }
 
   const stripe = getStripeClient();
 
   if (transaction?.stripeCheckoutSessionId) {
-    const session = await stripe.checkout.sessions.retrieve(
-      transaction.stripeCheckoutSessionId
-    );
+    assertStripeTransaction(transaction);
 
-    if (session.status === "open" && session.url) {
-      validateCheckoutSession(
-        order,
-        transaction,
-        session
+    const session =
+      await stripe.checkout.sessions.retrieve(
+        transaction.stripeCheckoutSessionId
       );
 
+    validateCheckoutSession(
+      order,
+      transaction,
+      session
+    );
+
+    if (session.payment_status === "paid") {
+      throw makeError(
+        "Your payment is being verified. Please wait before retrying.",
+        409
+      );
+    }
+
+    if (
+      session.status === "open" &&
+      session.url
+    ) {
       if (
         order.paymentTransactionId?.toString() !==
         transaction._id.toString()
@@ -166,18 +347,36 @@ async function getOrCreateTransaction(order) {
         );
       }
 
-      await repository.updateTransaction(transaction._id, {
-        status: "cancelled",
-        failureCode: "checkout_session_expired",
-        failureMessage: "Stripe Checkout session expired"
-      });
+      await repository.updateTransaction(
+        transaction._id,
+        {
+          status: "cancelled",
+
+          failureCode:
+            "checkout_session_expired",
+
+          failureMessage:
+            "Stripe Checkout session expired"
+        }
+      );
 
       transaction = null;
+    } else {
+      throw makeError(
+        "Existing checkout session requires verification",
+        409
+      );
     }
   }
 
-  if (transaction && transaction.status === "initiated") {
-    validateTransactionAmount(order, transaction);
+  if (
+    transaction &&
+    transaction.status === "initiated"
+  ) {
+    validateTransactionAmount(
+      order,
+      transaction
+    );
 
     return {
       transaction,
@@ -186,20 +385,40 @@ async function getOrCreateTransaction(order) {
     };
   }
 
-  transaction = await repository.createTransaction({
-    orderId: order._id,
-    customerId: order.customerId,
-    paymentMethod: "stripe",
-    transactionType: "payment",
-    status: "initiated",
-    amount: Number(order.totalAmount),
-    currency: order.currency,
-    idempotencyKey: crypto.randomUUID(),
-    metadata: {
-      orderNumber: order.orderNumber,
-      countryCode: order.countryCode
-    }
-  });
+  if (
+    transaction &&
+    transaction.status === "pending"
+  ) {
+    throw makeError(
+      "An existing payment is being processed",
+      409
+    );
+  }
+
+  transaction =
+    await repository.createTransaction({
+      orderId: order._id,
+
+      customerId: order.customerId,
+
+      paymentMethod: "stripe",
+
+      transactionType: "payment",
+
+      status: "initiated",
+
+      amount: Number(order.totalAmount),
+
+      currency: order.currency,
+
+      idempotencyKey: crypto.randomUUID(),
+
+      metadata: {
+        orderNumber: order.orderNumber,
+
+        countryCode: order.countryCode
+      }
+    });
 
   return {
     transaction,
@@ -208,7 +427,10 @@ async function getOrCreateTransaction(order) {
   };
 }
 
-async function createCheckoutSession(orderId, customerId) {
+async function createCheckoutSession(
+  orderId,
+  customerId
+) {
   if (!mongoose.isValidObjectId(orderId)) {
     throw makeError("Invalid order ID");
   }
@@ -226,68 +448,91 @@ async function createCheckoutSession(orderId, customerId) {
 
   const stripe = getStripeClient();
 
-  const existing = await getOrCreateTransaction(order);
+  const existing =
+    await getOrCreateTransaction(order);
 
   if (existing.session) {
     return {
       checkoutUrl: existing.session.url,
+
       sessionId: existing.session.id,
+
       orderId: order._id,
+
       reused: true
     };
   }
 
   const transaction = existing.transaction;
 
-  validateTransactionAmount(order, transaction);
+  validateTransactionAmount(
+    order,
+    transaction
+  );
 
   let createdSession = null;
 
   try {
     const expiresAt =
-      Math.floor(Date.now() / 1000) + 30 * 60;
+      Math.floor(Date.now() / 1000) +
+      30 * 60;
 
-    const session = await stripe.checkout.sessions.create(
-      {
-        mode: "payment",
+    const session =
+      await stripe.checkout.sessions.create(
+        {
+          mode: "payment",
 
-        customer_email: order.customerEmail,
+          customer_email:
+            order.customerEmail,
 
-        line_items: [
-          {
-            price_data: {
-              currency: order.currency.toLowerCase(),
+          line_items: [
+            {
+              price_data: {
+                currency:
+                  order.currency.toLowerCase(),
 
-              product_data: {
-                name: `ESTEE Order ${order.orderNumber || order._id}`,
-                description: "ESTEE eyewear order"
+                product_data: {
+                  name:
+                    `ESTEE Order ${order.orderNumber || order._id}`,
+
+                  description:
+                    "ESTEE eyewear order"
+                },
+
+                unit_amount: amount
               },
 
-              unit_amount: amount
-            },
+              quantity: 1
+            }
+          ],
 
-            quantity: 1
-          }
-        ],
+          metadata: {
+            orderId:
+              order._id.toString(),
 
-        metadata: {
-          orderId: order._id.toString(),
-          transactionId: transaction._id.toString(),
-          countryCode: order.countryCode
+            transactionId:
+              transaction._id.toString(),
+
+            countryCode:
+              order.countryCode
+          },
+
+          client_reference_id:
+            order._id.toString(),
+
+          expires_at: expiresAt,
+
+          success_url:
+            `${frontendUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+
+          cancel_url:
+            `${frontendUrl}/payment/cancel?order_id=${order._id}`
         },
-
-        client_reference_id: order._id.toString(),
-
-        expires_at: expiresAt,
-
-        success_url: `${frontendUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-
-        cancel_url: `${frontendUrl}/payment/cancel?order_id=${order._id}`
-      },
-      {
-        idempotencyKey: transaction.idempotencyKey
-      }
-    );
+        {
+          idempotencyKey:
+            transaction.idempotencyKey
+        }
+      );
 
     createdSession = session;
 
@@ -297,54 +542,97 @@ async function createCheckoutSession(orderId, customerId) {
       session
     );
 
-    await repository.updateTransaction(transaction._id, {
-      stripeCheckoutSessionId: session.id,
-      status: "initiated",
-      failureCode: null,
-      failureMessage: null
-    });
-
-    const updatedOrder = await Order.findOneAndUpdate(
+    await repository.updateTransaction(
+      transaction._id,
       {
-        _id: order._id,
+        stripeCheckoutSessionId:
+          session.id,
 
-        customerId,
+        status: "initiated",
 
-        paymentStatus: {
-          $ne: "paid"
-        },
+        failureCode: null,
 
-        status: {
-          $nin: ["cancelled", "delivered", "shipped"]
-        },
-
-        stockReserved: true,
-
-        stockReservationExpiresAt: {
-          $gt: new Date()
-        },
-
-        totalAmount: order.totalAmount,
-
-        currency: order.currency,
-
-        countryCode: order.countryCode
-      },
-      {
-        $set: {
-          paymentTransactionId: transaction._id,
-
-          stockReservationExpiresAt:
-            new Date(expiresAt * 1000)
-        }
-      },
-      {
-        returnDocument: "after",
-        runValidators: true
+        failureMessage: null
       }
     );
 
+    const updatedOrder =
+      await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+
+          customerId,
+
+          paymentMethod: "stripe",
+
+          paymentStatus: {
+            $in: ["pending", "failed"]
+          },
+
+          status: {
+            $nin: [
+              "cancelled",
+              "delivered",
+              "shipped"
+            ]
+          },
+
+          stockReserved: true,
+
+          stockReservationExpiresAt: {
+            $gt: new Date()
+          },
+
+          totalAmount:
+            order.totalAmount,
+
+          currency:
+            order.currency,
+
+          countryCode:
+            order.countryCode,
+
+          paymentTransactionId:
+            order.paymentTransactionId || null
+        },
+        {
+          $set: {
+            paymentTransactionId:
+              transaction._id,
+
+            stockReservationExpiresAt:
+              new Date(expiresAt * 1000)
+          }
+        },
+        {
+          returnDocument: "after",
+
+          runValidators: true
+        }
+      );
+
     if (!updatedOrder) {
+      const currentOrder =
+        await Order.findById(order._id);
+
+      if (
+        currentOrder?.paymentMethod === "stripe" &&
+        currentOrder.paymentStatus === "pending" &&
+        currentOrder.stockReserved &&
+        String(currentOrder.paymentTransactionId) ===
+          String(transaction._id)
+      ) {
+        return {
+          checkoutUrl: session.url,
+
+          sessionId: session.id,
+
+          orderId: order._id,
+
+          reused: true
+        };
+      }
+
       throw makeError(
         "Order is no longer available for payment",
         409
@@ -353,8 +641,11 @@ async function createCheckoutSession(orderId, customerId) {
 
     return {
       checkoutUrl: session.url,
+
       sessionId: session.id,
+
       orderId: order._id,
+
       reused: false
     };
   } catch (error) {
@@ -396,52 +687,96 @@ async function createCheckoutSession(orderId, customerId) {
       throw error;
     }
 
-    await repository.updateTransaction(transaction._id, {
-      stripeCheckoutSessionId: createdSession.id,
+    await PaymentTransaction.updateOne(
+      {
+        _id: transaction._id,
 
-      status: "failed",
+        paymentMethod: "stripe",
 
-      failureCode:
-        error.code || "checkout_session_creation_failed",
+        status: {
+          $in: ["initiated", "pending"]
+        }
+      },
+      {
+        $set: {
+          stripeCheckoutSessionId:
+            createdSession.id,
 
-      failureMessage:
-        "Unable to create Stripe Checkout session"
-    });
+          status: "failed",
+
+          failureCode:
+            error.code ||
+            "checkout_session_creation_failed",
+
+          failureMessage:
+            "Unable to create Stripe Checkout session"
+        }
+      }
+    );
 
     throw error;
   }
 }
 
-async function getCustomerPaymentStatus(sessionId, customerId) {
-  if (!sessionId || typeof sessionId !== "string") {
-    throw makeError("Invalid Stripe session ID");
+async function getCustomerPaymentStatus(
+  sessionId,
+  customerId
+) {
+  if (
+    !sessionId ||
+    typeof sessionId !== "string"
+  ) {
+    throw makeError(
+      "Invalid Stripe session ID"
+    );
   }
 
   const transaction =
-    await repository.findByStripeSessionId(sessionId);
+    await repository.findByStripeSessionId(
+      sessionId
+    );
 
   if (
     !transaction ||
-    transaction.customerId?.toString() !== customerId.toString()
+    transaction.paymentMethod !== "stripe" ||
+    transaction.transactionType !== "payment" ||
+    transaction.customerId?.toString() !==
+      customerId.toString()
   ) {
-    throw makeError("Payment transaction not found", 404);
+    throw makeError(
+      "Payment transaction not found",
+      404
+    );
   }
 
   return {
     status: transaction.status,
+
     orderId: transaction.orderId,
+
+    paymentMethod: "stripe",
+
     amount: transaction.amount,
+
     currency: transaction.currency,
+
     paidAt: transaction.paidAt
   };
 }
 
 async function listTransactions(query) {
-  const page = Math.max(1, Number(query.page) || 1);
+  const page = Math.max(
+    1,
+    Number(query.page) || 1
+  );
 
   const limit = Math.min(
     100,
-    Math.max(1, Number(query.limit) || 20)
+
+    Math.max(
+      1,
+      Number(query.limit) || 20
+    )
   );
 
   const filter = {};
@@ -455,7 +790,18 @@ async function listTransactions(query) {
   }
 
   if (query.paymentMethod) {
-    filter.paymentMethod = query.paymentMethod;
+    if (
+      !["stripe", "razorpay", "cod"].includes(
+        query.paymentMethod
+      )
+    ) {
+      throw makeError(
+        "Invalid payment method"
+      );
+    }
+
+    filter.paymentMethod =
+      query.paymentMethod;
   }
 
   if (query.status) {
@@ -477,8 +823,11 @@ async function listTransactions(query) {
 
     pagination: {
       page,
+
       limit,
+
       total,
+
       pages: Math.ceil(total / limit)
     }
   };
@@ -486,20 +835,28 @@ async function listTransactions(query) {
 
 async function getTransactionById(id) {
   if (!mongoose.isValidObjectId(id)) {
-    throw makeError("Invalid transaction ID");
+    throw makeError(
+      "Invalid transaction ID"
+    );
   }
 
   const transaction =
     await repository.findTransactionById(id);
 
   if (!transaction) {
-    throw makeError("Payment transaction not found", 404);
+    throw makeError(
+      "Payment transaction not found",
+      404
+    );
   }
 
   return transaction;
 }
 
-async function cancelCheckoutSession(orderId, customerId) {
+async function cancelCheckoutSession(
+  orderId,
+  customerId
+) {
   if (!mongoose.isValidObjectId(orderId)) {
     throw makeError("Invalid order ID");
   }
@@ -510,20 +867,36 @@ async function cancelCheckoutSession(orderId, customerId) {
     throw makeError("Order not found", 404);
   }
 
-  if (order.customerId.toString() !== customerId.toString()) {
-    throw makeError("You are not authorized to cancel this order", 403);
+  if (
+    order.customerId.toString() !==
+    customerId.toString()
+  ) {
+    throw makeError(
+      "You are not authorized to cancel this order",
+      403
+    );
   }
 
+  assertStripeOrder(order);
+
   if (
-    ["paid", "refunded", "partially_refunded"]
-      .includes(order.paymentStatus)
+    [
+      "paid",
+      "refunded",
+      "partially_refunded"
+    ].includes(order.paymentStatus)
   ) {
-    throw makeError("This order requires separate refund handling", 409);
+    throw makeError(
+      "This order requires separate refund handling",
+      409
+    );
   }
 
   if (!order.stockReserved) {
     return {
-      message: "Stock reservation has already been released",
+      message:
+        "Stock reservation has already been released",
+
       released: false
     };
   }
@@ -551,14 +924,46 @@ async function cancelCheckoutSession(orderId, customerId) {
   }
 
   const transaction =
-    await repository.findByOrderId(order._id);
+    await PaymentTransaction.findOne({
+      _id: order.paymentTransactionId,
 
-  if (!transaction || !transaction.stripeCheckoutSessionId) {
-    throw makeError("Checkout transaction not found", 404);
+      orderId: order._id,
+
+      customerId,
+
+      paymentMethod: "stripe",
+
+      transactionType: "payment"
+    });
+
+  if (
+    !transaction ||
+    !transaction.stripeCheckoutSessionId
+  ) {
+    throw makeError(
+      "Checkout transaction not found",
+      404
+    );
   }
 
+  assertStripeTransaction(transaction);
+
   if (transaction.status === "succeeded") {
-    throw makeError("This payment has already succeeded", 409);
+    throw makeError(
+      "This payment has already succeeded",
+      409
+    );
+  }
+
+  if (
+    ["refunded", "partially_refunded"].includes(
+      transaction.status
+    )
+  ) {
+    throw makeError(
+      "This transaction requires separate refund handling",
+      409
+    );
   }
 
   if (
@@ -585,7 +990,10 @@ async function cancelCheckoutSession(orderId, customerId) {
   );
 
   if (stripeSession.payment_status === "paid") {
-    throw makeError("Payment has already succeeded", 409);
+    throw makeError(
+      "Payment has already succeeded",
+      409
+    );
   }
 
   if (stripeSession.status === "complete") {
@@ -629,7 +1037,8 @@ async function cancelCheckoutSession(orderId, customerId) {
     );
   }
 
-  const dbSession = await mongoose.startSession();
+  const dbSession =
+    await mongoose.startSession();
 
   let released = false;
 
@@ -638,29 +1047,59 @@ async function cancelCheckoutSession(orderId, customerId) {
       released = false;
 
       const currentTransaction =
-        await repository.findTransactionById(
-          transaction._id
-        );
+        await PaymentTransaction.findOne({
+          _id: transaction._id,
 
-      if (
-        !currentTransaction ||
-        currentTransaction.status === "succeeded"
-      ) {
-        throw makeError("Payment has already succeeded", 409);
+          orderId: order._id,
+
+          customerId,
+
+          paymentMethod: "stripe",
+
+          transactionType: "payment"
+        }).session(dbSession);
+
+      if (!currentTransaction) {
+        throw makeError(
+          "Stripe transaction not found",
+          404
+        );
       }
 
-      const currentOrder = await Order.findOne({
-        _id: order._id,
-        customerId
-      }).session(dbSession);
+      if (
+        [
+          "succeeded",
+          "refunded",
+          "partially_refunded"
+        ].includes(currentTransaction.status)
+      ) {
+        throw makeError(
+          "Payment requires separate refund handling",
+          409
+        );
+      }
+
+      const currentOrder =
+        await Order.findOne({
+          _id: order._id,
+          customerId
+        }).session(dbSession);
 
       if (!currentOrder) {
-        throw makeError("Order not found", 404);
+        throw makeError(
+          "Order not found",
+          404
+        );
       }
 
+      assertStripeOrder(currentOrder);
+
       if (
-        ["paid", "refunded", "partially_refunded"]
-          .includes(currentOrder.paymentStatus)
+        [
+          "paid",
+          "refunded",
+          "partially_refunded"
+        ].includes(currentOrder.paymentStatus)
       ) {
         throw makeError(
           "This order requires separate refund handling",
@@ -692,43 +1131,63 @@ async function cancelCheckoutSession(orderId, customerId) {
         );
       }
 
-      const updatedOrder = await Order.findOneAndUpdate(
-        {
-          _id: currentOrder._id,
+      if (
+        currentTransaction.stripeCheckoutSessionId !==
+        stripeSession.id
+      ) {
+        throw makeError(
+          "Stripe checkout session has changed",
+          409
+        );
+      }
 
-          customerId,
-
-          stockReserved: true,
-
-          paymentStatus: {
-            $in: ["pending", "failed"]
-          },
-
-          paymentTransactionId: transaction._id,
-
-          countryCode,
-
-          currency
-        },
-        {
-          $set: {
-            stockReserved: false,
-
-            stockReservationExpiresAt: null,
-
-            paymentStatus: "failed",
-
-            status: "cancelled"
-          }
-        },
-        {
-          session: dbSession,
-
-          returnDocument: "after",
-
-          runValidators: true
-        }
+      validateCheckoutSession(
+        currentOrder,
+        currentTransaction,
+        stripeSession
       );
+
+      const updatedOrder =
+        await Order.findOneAndUpdate(
+          {
+            _id: currentOrder._id,
+
+            customerId,
+
+            paymentMethod: "stripe",
+
+            stockReserved: true,
+
+            paymentStatus: {
+              $in: ["pending", "failed"]
+            },
+
+            paymentTransactionId:
+              transaction._id,
+
+            countryCode,
+
+            currency
+          },
+          {
+            $set: {
+              stockReserved: false,
+
+              stockReservationExpiresAt: null,
+
+              paymentStatus: "failed",
+
+              status: "cancelled"
+            }
+          },
+          {
+            session: dbSession,
+
+            returnDocument: "after",
+
+            runValidators: true
+          }
+        );
 
       if (!updatedOrder) {
         throw makeError(
@@ -739,30 +1198,34 @@ async function cancelCheckoutSession(orderId, customerId) {
 
       await restoreMarketStock(
         updatedOrder.items,
+
         updatedOrder.countryCode,
+
         updatedOrder.currency,
+
         dbSession
       );
 
       await releaseCouponReservation(
         updatedOrder._id,
+
         "Customer cancelled Stripe Checkout",
+
         dbSession
       );
 
-      await repository.updateTransaction(
-        transaction._id,
-        {
-          status: "cancelled",
+      currentTransaction.status =
+        "cancelled";
 
-          failureCode: "checkout_cancelled",
+      currentTransaction.failureCode =
+        "checkout_cancelled";
 
-          failureMessage: "Customer cancelled Stripe Checkout"
-        },
-        {
-          session: dbSession
-        }
-      );
+      currentTransaction.failureMessage =
+        "Customer cancelled Stripe Checkout";
+
+      await currentTransaction.save({
+        session: dbSession
+      });
 
       released = true;
     });
