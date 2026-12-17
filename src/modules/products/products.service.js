@@ -1,4 +1,4 @@
-﻿const mongoose = require("mongoose");
+const mongoose = require("mongoose");
 const repository = require("./products.repository");
 const { listFilteredProducts } = require("./products.filters");
 
@@ -185,7 +185,9 @@ async function list(query = {}) {
   );
 
   const skip = (page - 1) * limit;
-  const filter = {};
+  const filter = {
+    isArchived: { $ne: true }
+  };
 
   if (query.search) {
     const search = String(query.search).trim();
@@ -277,7 +279,7 @@ async function list(query = {}) {
 async function getById(id, query = {}) {
   const product = await repository.findById(id);
 
-  if (!product) {
+  if (!product || product.isArchived === true) {
     return null;
   }
 
@@ -464,16 +466,87 @@ async function update(id, data) {
       found = true;
 
       if (variants !== undefined) {
-        const pendingOrder = await Order.exists({
+        const reservedOrders = await Order.find({
           "items.productId": product._id,
           stockReserved: true
-        }).session(session);
+        }).session(session).lean();
 
-        if (pendingOrder) {
-          throw makeError(
-            "Product variants cannot be edited while stock is reserved by an order.",
-            409
+        const reservedItems = reservedOrders
+          .flatMap(order => order.items || [])
+          .filter(item =>
+            String(item.productId) === String(product._id)
           );
+
+        for (const item of reservedItems) {
+          const currentVariant =
+            await ProductVariant.findOne({
+              _id: item.variantId,
+              productId: product._id
+            }).session(session);
+
+          if (!currentVariant) {
+            throw makeError(
+              "Reserved inventory requires reconciliation",
+              409
+            );
+          }
+
+          const incomingVariant = variants.find(variant =>
+            variant._id
+              ? String(variant._id) === String(item.variantId)
+              : normalize(variant.color) ===
+                normalize(currentVariant.color)
+          );
+
+          if (!incomingVariant) {
+            continue;
+          }
+
+          const currentSize = currentVariant.sizes.find(
+            size =>
+              String(size._id) === String(item.sizeOptionId)
+          );
+
+          if (!currentSize) {
+            throw makeError(
+              "Reserved size requires reconciliation",
+              409
+            );
+          }
+
+          const incomingSize = incomingVariant.sizes.find(
+            size =>
+              size._id
+                ? String(size._id) === String(item.sizeOptionId)
+                : normalize(size.size) ===
+                  normalize(currentSize.size)
+          );
+
+          if (!incomingSize) {
+            continue;
+          }
+
+          const countryCode = item.countryCode;
+
+          const currentMarket = currentSize.markets.find(
+            market => market.countryCode === countryCode
+          );
+
+          const incomingMarket = incomingSize.markets.find(
+            market => market.countryCode === countryCode
+          );
+
+          if (
+            currentMarket &&
+            incomingMarket &&
+            Number(currentMarket.stock) !==
+              Number(incomingMarket.stock)
+          ) {
+            throw makeError(
+              "Available stock changed or is reserved. Refresh inventory before adjusting this size.",
+              409
+            );
+          }
         }
 
         const preparedVariants = await prepareVariants(
@@ -611,10 +684,34 @@ async function deletePermanently(id) {
       }).session(session);
 
       if (existingOrder) {
-        throw makeError(
-          "This product cannot be permanently deleted because it is referenced by an existing order.",
-          409
+        product.isActive = false;
+        product.isArchived = true;
+        product.archivedAt = new Date();
+
+        product.isBestSeller = false;
+        product.isNewArrival = false;
+        product.isOnSale = false;
+
+        await product.save({ session });
+
+        await Cart.updateMany(
+          { "items.productId": product._id },
+          {
+            $pull: {
+              items: { productId: product._id }
+            }
+          },
+          { session }
         );
+
+        await Wishlist.deleteMany(
+          { productId: product._id },
+          { session }
+        );
+
+        deletedProduct = product;
+
+        return;
       }
 
       await Cart.updateMany(

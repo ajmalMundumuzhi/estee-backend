@@ -162,10 +162,20 @@ async function deactivate(req, res) {
       });
     }
 
+    const archived = product.isArchived === true;
+
     return res.json({
       success: true,
-      message: "Product permanently deleted successfully",
-      deletedProductId: String(product._id)
+
+      message: archived
+        ? "Product removed successfully. Order history preserved."
+        : "Product permanently deleted successfully",
+
+      deletedProductId: String(product._id),
+
+      archived,
+
+      permanentlyDeleted: !archived
     });
   } catch (error) {
     return sendError(res, error);
