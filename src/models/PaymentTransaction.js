@@ -111,6 +111,28 @@ const paymentTransactionSchema = new mongoose.Schema(
       default: {}
     },
 
+    cancellationRequestedAt: {
+      type: Date,
+      default: null
+    },
+
+    reconciliationRequired: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+
+    refundRequired: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+
+    reconciliationReason: {
+      type: String,
+      default: null
+    },
+
     paidAt: {
       type: Date,
       default: null

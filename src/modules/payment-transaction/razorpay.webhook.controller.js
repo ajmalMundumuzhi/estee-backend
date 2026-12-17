@@ -7,6 +7,32 @@ const {
   recordFailedPayment
 } = require("./razorpay.service");
 
+async function processCapturedPayment(payment) {
+  if (!payment) {
+    throw new Error(
+      "Missing captured payment entity"
+    );
+  }
+
+  const result = await markPaymentSucceeded(
+    payment
+  );
+
+  if (result?.refundRequired) {
+    console.warn(
+      "Razorpay refund reconciliation required:",
+      {
+        orderId: result.orderId,
+        orderNumber: result.orderNumber,
+        paymentId: payment.id,
+        razorpayOrderId: payment.order_id
+      }
+    );
+  }
+
+  return result;
+}
+
 async function handleWebhook(req, res) {
   const signature =
     req.headers["x-razorpay-signature"];
@@ -14,7 +40,6 @@ async function handleWebhook(req, res) {
   if (!signature) {
     return res.status(400).json({
       success: false,
-
       message:
         "Missing Razorpay webhook signature"
     });
@@ -23,7 +48,6 @@ async function handleWebhook(req, res) {
   if (!Buffer.isBuffer(req.body)) {
     return res.status(400).json({
       success: false,
-
       message:
         "Invalid Razorpay webhook body"
     });
@@ -41,7 +65,6 @@ async function handleWebhook(req, res) {
     if (!validSignature) {
       return res.status(400).json({
         success: false,
-
         message:
           "Invalid Razorpay webhook signature"
       });
@@ -50,6 +73,15 @@ async function handleWebhook(req, res) {
     event = JSON.parse(
       req.body.toString("utf8")
     );
+
+    if (
+      !event ||
+      typeof event.event !== "string"
+    ) {
+      throw new Error(
+        "Invalid Razorpay event"
+      );
+    }
   } catch (error) {
     console.error(
       "Razorpay webhook validation failed:",
@@ -58,7 +90,6 @@ async function handleWebhook(req, res) {
 
     return res.status(400).json({
       success: false,
-
       message:
         "Unable to validate Razorpay webhook"
     });
@@ -70,13 +101,7 @@ async function handleWebhook(req, res) {
         const payment =
           event.payload?.payment?.entity;
 
-        if (!payment) {
-          throw new Error(
-            "Missing captured payment entity"
-          );
-        }
-
-        await markPaymentSucceeded(
+        await processCapturedPayment(
           payment
         );
 
@@ -91,7 +116,7 @@ async function handleWebhook(req, res) {
           payment &&
           payment.status === "captured"
         ) {
-          await markPaymentSucceeded(
+          await processCapturedPayment(
             payment
           );
         }
@@ -132,7 +157,6 @@ async function handleWebhook(req, res) {
 
     return res.status(500).json({
       success: false,
-
       message:
         "Razorpay webhook processing failed"
     });

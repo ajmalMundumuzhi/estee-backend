@@ -184,7 +184,51 @@ async function markPaymentSucceeded(stripeSession) {
         return;
       }
 
-      if (
+      if (order.status === "cancelled") {
+        transaction.status = "succeeded";
+
+        transaction.stripePaymentIntentId =
+          typeof stripeSession.payment_intent === "string"
+            ? stripeSession.payment_intent
+            : stripeSession.payment_intent?.id || null;
+
+        transaction.paidAt =
+          transaction.paidAt || new Date();
+
+        transaction.reconciliationRequired = true;
+        transaction.refundRequired = true;
+
+        transaction.reconciliationReason =
+          "late_payment_on_cancelled_order";
+
+        transaction.failureCode =
+          "late_payment_on_cancelled_order";
+
+        transaction.failureMessage =
+          "Payment received for a cancelled order. Refund review required.";
+
+        transaction.metadata = {
+          ...transaction.metadata,
+          reconciliationRequired: true,
+          refundRequired: true,
+          latePaymentCapturedAt: new Date()
+        };
+
+        await transaction.save({ session });
+
+        if (
+          !["refunded", "partially_refunded"]
+            .includes(order.paymentStatus)
+        ) {
+          order.paymentStatus = "paid";
+        }
+
+        await order.save({ session });
+
+        return;
+      }
+
+if (
         order.paymentTransactionId?.toString() !==
         transaction._id.toString()
       ) {

@@ -360,7 +360,10 @@ async function getOrCreateTransaction(order) {
         }
       );
 
-      transaction = null;
+      throw makeError(
+        "This checkout session has expired. Please create a new order.",
+        409
+      );
     } else {
       throw makeError(
         "Existing checkout session requires verification",
@@ -452,6 +455,10 @@ async function createCheckoutSession(
     await getOrCreateTransaction(order);
 
   if (existing.session) {
+    const latestOrder = await Order.findById(order._id);
+
+    validateOrder(latestOrder, customerId);
+
     return {
       checkoutUrl: existing.session.url,
 
@@ -617,6 +624,7 @@ async function createCheckoutSession(
 
       if (
         currentOrder?.paymentMethod === "stripe" &&
+        currentOrder.status !== "cancelled" &&
         currentOrder.paymentStatus === "pending" &&
         currentOrder.stockReserved &&
         String(currentOrder.paymentTransactionId) ===
@@ -684,10 +692,31 @@ async function createCheckoutSession(
         );
       }
     } else {
+      await PaymentTransaction.updateOne(
+        {
+          _id: transaction._id,
+          paymentMethod: "stripe",
+          transactionType: "payment",
+          stripeCheckoutSessionId: null,
+          stripePaymentIntentId: null,
+          status: "initiated"
+        },
+        {
+          $set: {
+            failureCode: String(
+              error.code ||
+              "checkout_session_creation_unverified"
+            ),
+            failureMessage:
+              "Stripe Checkout creation failed or requires verification"
+          }
+        }
+      );
+
       throw error;
     }
 
-    await PaymentTransaction.updateOne(
+await PaymentTransaction.updateOne(
       {
         _id: transaction._id,
 
@@ -1209,7 +1238,7 @@ async function cancelCheckoutSession(
       await releaseCouponReservation(
         updatedOrder._id,
 
-        "Customer cancelled Stripe Checkout",
+        "Stripe Checkout cancelled",
 
         dbSession
       );
@@ -1221,7 +1250,7 @@ async function cancelCheckoutSession(
         "checkout_cancelled";
 
       currentTransaction.failureMessage =
-        "Customer cancelled Stripe Checkout";
+        "Stripe Checkout cancelled";
 
       await currentTransaction.save({
         session: dbSession

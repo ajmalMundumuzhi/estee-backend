@@ -267,6 +267,10 @@ async function createRazorpayOrder(
   }
 
   if (!shouldCreate) {
+    const latestOrder = await Order.findById(order._id);
+
+    validatePayableOrder(latestOrder, customerId);
+
     return buildCheckoutResponse(
       order,
       transaction
@@ -356,8 +360,12 @@ async function createRazorpayOrder(
       );
     }
 
+    const latestOrder = await Order.findById(order._id);
+
+    validatePayableOrder(latestOrder, customerId);
+
     return buildCheckoutResponse(
-      order,
+      latestOrder,
       updatedTransaction
     );
   } catch (error) {
@@ -510,7 +518,51 @@ async function markPaymentSucceeded(payment) {
         );
       }
 
-      if (
+      if (order.status === "cancelled") {
+        transaction.status = "succeeded";
+
+        transaction.razorpayPaymentId = payment.id;
+
+        transaction.paidAt =
+          transaction.paidAt || new Date();
+
+        transaction.reconciliationRequired = true;
+        transaction.refundRequired = true;
+        transaction.reconciliationReason =
+          "late_payment_on_cancelled_order";
+
+        transaction.failureCode =
+          "late_payment_on_cancelled_order";
+
+        transaction.failureMessage =
+          "Captured payment requires refund reconciliation";
+
+        transaction.metadata = {
+          ...transaction.metadata,
+          reconciliationRequired: true,
+          refundRequired: true,
+          latePaymentCapturedAt: new Date()
+        };
+
+        await transaction.save({ session });
+
+        order.paymentStatus = "paid";
+
+        await order.save({ session });
+
+        result = {
+          orderId: String(order._id),
+          orderNumber: order.orderNumber,
+          paymentStatus: order.paymentStatus,
+          status: order.status,
+          refundRequired: true,
+          alreadyProcessed: false
+        };
+
+        return;
+      }
+
+if (
         order.status !== "pending" ||
         order.paymentStatus !== "pending" ||
         !order.stockReserved
@@ -805,7 +857,162 @@ async function getRazorpayPaymentStatus(
   };
 }
 
+async function cancelRazorpayOrder(orderId, customerId) {
+  if (!mongoose.isValidObjectId(orderId)) {
+    throw makeError("Invalid order ID", 400);
+  }
+
+  const order = await Order.findOne({
+    _id: orderId,
+    customerId,
+    paymentMethod: "razorpay"
+  });
+
+  if (!order) {
+    throw makeError("Order not found", 404);
+  }
+
+  if (
+    order.status === "cancelled" &&
+    !order.stockReserved
+  ) {
+    return order;
+  }
+
+  if (
+    ["paid", "refunded", "partially_refunded"]
+      .includes(order.paymentStatus)
+  ) {
+    throw makeError(
+      "This order requires refund handling",
+      409
+    );
+  }
+
+  if (["shipped", "delivered"].includes(order.status)) {
+    throw makeError(
+      "This order requires return handling",
+      409
+    );
+  }
+
+  const transaction = await PaymentTransaction.findOne({
+    _id: order.paymentTransactionId,
+    orderId: order._id,
+    customerId,
+    paymentMethod: "razorpay",
+    transactionType: "payment"
+  });
+
+  if (!transaction || !transaction.razorpayOrderId) {
+    throw makeError(
+      "Payment initialization requires reconciliation before cancellation",
+      409
+    );
+  }
+
+  const razorpay = getRazorpayClient({
+    allowDisabled: true
+  });
+
+  const gatewayOrder = await razorpay.orders.fetch(
+    transaction.razorpayOrderId
+  );
+
+  validateRazorpayPayment(
+    order.totalAmount,
+    order.currency,
+    gatewayOrder.amount,
+    gatewayOrder.currency
+  );
+
+  if (
+    gatewayOrder.status === "paid" ||
+    Number(gatewayOrder.amount_paid || 0) > 0
+  ) {
+    throw makeError(
+      "Payment has been received. Verify the payment and process a refund before cancelling.",
+      409
+    );
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      const currentOrder = await Order.findOne({
+        _id: orderId,
+        customerId,
+        paymentMethod: "razorpay"
+      }).session(session);
+
+      if (!currentOrder) {
+        throw makeError("Order not found", 404);
+      }
+
+      const currentTransaction =
+        await PaymentTransaction.findById(
+          transaction._id
+        ).session(session);
+
+      if (
+        !currentTransaction ||
+        String(currentOrder.paymentTransactionId) !==
+          String(currentTransaction._id) ||
+        currentTransaction.razorpayOrderId !==
+          gatewayOrder.id
+      ) {
+        throw makeError(
+          "Payment transaction requires reconciliation",
+          409
+        );
+      }
+
+      if (
+        currentOrder.status === "cancelled" &&
+        currentTransaction.metadata?.cancellationRequestedAt
+      ) {
+        return;
+      }
+
+      if (
+        currentOrder.status !== "pending" ||
+        currentOrder.paymentStatus !== "pending" ||
+        !["initiated", "pending"].includes(
+          currentTransaction.status
+        ) ||
+        currentTransaction.razorpayPaymentId ||
+        currentTransaction.paidAt
+      ) {
+        throw makeError(
+          "Order or payment status has changed",
+          409
+        );
+      }
+
+      currentTransaction.metadata = {
+        ...currentTransaction.metadata,
+        cancellationRequestedAt: new Date(),
+        reconciliationRequired: true,
+        reconciliationReason:
+          "razorpay_order_may_still_accept_payment"
+      };
+
+      await currentTransaction.save({ session });
+
+      currentOrder.status = "cancelled";
+
+      await currentOrder.save({ session });
+    });
+
+    return await Order.findById(orderId);
+  } finally {
+    await session.endSession();
+  }
+}
+
 module.exports = {
+  cancelRazorpayOrder,
   getPaymentMethods,
   createRazorpayOrder,
   verifyRazorpayPayment,

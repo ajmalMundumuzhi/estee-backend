@@ -1,4 +1,4 @@
-﻿const mongoose = require("mongoose");
+const mongoose = require("mongoose");
 const crypto = require("crypto");
 
 const Order = require("../../models/Order");
@@ -613,7 +613,103 @@ async function createOrder(data) {
   }
 }
 
+async function cancelOrder(id) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw createError("Invalid order ID", 400);
+  }
+
+  const PaymentTransaction = require(
+    "../../models/PaymentTransaction"
+  );
+
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      const order = await Order.findById(id)
+        .session(session);
+
+      if (!order) {
+        throw createError("Order not found", 404);
+      }
+
+      if (order.status === "cancelled") {
+        return;
+      }
+
+      const previousStatus = order.status;
+
+      const transactions = await PaymentTransaction.find({
+        orderId: order._id,
+        transactionType: "payment"
+      }).session(session);
+
+      const now = new Date();
+
+      for (const transaction of transactions) {
+        const requiresRefund =
+          transaction.status === "succeeded" ||
+          transaction.status === "partially_refunded";
+
+        transaction.cancellationRequestedAt = now;
+
+        transaction.refundRequired = requiresRefund;
+
+        transaction.reconciliationRequired =
+          transaction.status !== "refunded";
+
+        transaction.reconciliationReason =
+          requiresRefund
+            ? "cancelled_order_requires_refund"
+            : "admin_cancelled_order_payment_review";
+
+        transaction.metadata = {
+          ...transaction.metadata,
+          cancellationRequestedAt: now,
+          previousOrderStatus: previousStatus,
+          cancelledByAdmin: true
+        };
+
+        await transaction.save({ session });
+      }
+
+      const hasPaymentEvidence =
+        transactions.length > 0 ||
+        Boolean(order.paymentTransactionId) ||
+        ["paid", "refunded", "partially_refunded"]
+          .includes(order.paymentStatus);
+
+      if (
+        !hasPaymentEvidence &&
+        order.paymentMethod === "cod" &&
+        previousStatus === "pending"
+      ) {
+        await releaseCouponReservation(
+          order._id,
+          "Order cancelled by admin",
+          session
+        );
+
+        await releaseOrderStock(order, session);
+
+        order.paymentStatus = "failed";
+      }
+
+      order.status = "cancelled";
+
+      await order.save({ session });
+    });
+
+    return getOrder(id);
+  } finally {
+    await session.endSession();
+  }
+}
 async function updateOrder(id, data) {
+  if (data.status === "cancelled") {
+    return cancelOrder(id);
+  }
+
   const session =
     await mongoose.startSession();
 
@@ -776,6 +872,7 @@ async function getCustomerOrder(
 }
 
 module.exports = {
+  cancelOrder,
   createOrder,
   updateOrder,
   listOrders,
